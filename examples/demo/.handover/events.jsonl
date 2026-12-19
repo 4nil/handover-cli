@@ -1,0 +1,13 @@
+{"id": "g-20261219-01", "ts": "2026-12-19T09:07:00", "kind": "goal", "text": "acme-api：给连锁门店的订单服务。V1 只做下单 / 取消 / 对账三件事，营销、会员、优惠券一律不进 V1", "actor": "agent:demo", "pin": true}
+{"id": "s-20261219-02", "ts": "2026-12-19T09:14:00", "kind": "stage", "text": "M2 进行中：下单与取消已上线（灰度 3 家门店），对账在影子模式跑", "actor": "agent:demo"}
+{"id": "d-20261219-03", "ts": "2026-12-19T09:21:00", "kind": "decision", "text": "金额一律用整数分存储，不用浮点/Decimal 字符串", "actor": "agent:demo", "why": "浮点在对账时会出现 0.01 漂移且不可复现；分是唯一在所有语言里都精确表示的单位", "pin": true}
+{"id": "d-20261219-04", "ts": "2026-12-19T09:28:00", "kind": "decision", "text": "幂等键落在 orders(idempotency_key) 唯一索引 + 冲突返回原单，不用 Redis 锁", "actor": "agent:demo", "why": "锁会过期、会丢、多一个组件；唯一索引由数据库自己保证，天然抗并发"}
+{"id": "d-20261219-05", "ts": "2026-12-19T09:35:00", "kind": "decision", "text": "schema 由 Flyway 接管：V1 基线 + V2 逐表断言，存量库靠 baseline-on-migrate 放行", "actor": "agent:demo", "why": "三处手工建表清单已漂（initdb 有 9 个文件、CI 只有 8 个），漏一个表现为几小时后功能 500"}
+{"id": "d-20261219-06", "ts": "2026-12-19T10:42:00", "kind": "decision", "text": "对账做成独立 CLI，不进服务进程", "actor": "agent:demo", "why": "对账是跑批，会跟在线请求抢连接池；独立进程可用只读副本，也能本地重跑"}
+{"id": "d-20261219-07", "ts": "2026-12-19T10:49:00", "kind": "decision", "text": "对账方案：PG 单表 + 日切快照，不做离线大数据任务", "actor": "agent:demo", "why": "日订单量 20 万，单表扫一遍 3 秒；为这个量级上 Spark 是给自己造运维负担"}
+{"id": "x-20261219-08", "ts": "2026-12-19T10:56:00", "kind": "rejection", "text": "不做多币种：V1 客户全在境内", "actor": "agent:demo", "why": "多币种会把金额拆成 amount + currency + 汇率三处一致性问题，V1 没有一家客户需要", "pin": true}
+{"id": "x-20261219-09", "ts": "2026-12-19T10:03:00", "kind": "rejection", "text": "不用 ORM 的自动迁移（auto-migrate）", "actor": "agent:demo", "why": "上一次 auto-migrate 直接删了一列，生产丢了 6 小时数据；迁移必须显式、可评审"}
+{"id": "x-20261219-10", "ts": "2026-12-19T10:10:00", "kind": "rejection", "text": "不引入 Kafka：当前峰值 200 QPS", "actor": "agent:demo", "why": "PG LISTEN/NOTIFY 够用；多一个集群就多一套监控、告警和值班"}
+{"id": "q-20261219-11", "ts": "2026-12-19T10:17:00", "kind": "open", "text": "对账差异超过 5 单/日时是否自动冻结账户，未定", "actor": "agent:demo", "why": "冻结会影响门店营业，阈值需要业务方给；技术侧只给到「差异可自动识别」"}
+{"id": "n-20261219-12", "ts": "2026-12-19T11:24:00", "kind": "next", "text": "对账 CLI 接进 cron，先跑两周影子模式再上告警", "actor": "agent:demo"}
+{"id": "f-20261219-13", "ts": "2026-12-19T11:31:00", "kind": "fact", "text": "订单表单表 1200 万行，尚未分区", "actor": "agent:demo"}

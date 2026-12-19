@@ -1,0 +1,62 @@
+#!/usr/bin/env sh
+# SPDX-License-Identifier: MIT
+# 冒烟测试：不联网、不依赖第三方库，只在临时目录里跑一遍主路径。
+set -eu
+M="$(cd "$(dirname "$0")/.." && pwd)/handover"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+cd "$T"
+
+fail() { echo "✗ $1"; exit 1; }
+ok() { echo "✓ $1"; }
+
+"$M" init >/dev/null
+[ -f .handover/events.jsonl ] || fail "init 没建 events.jsonl"
+ok "init"
+
+"$M" add goal "样例目标" --no-render >/dev/null
+"$M" add decision "定盘星决策" --why "被裁掉会让下一个人做错事" --pin --no-render >/dev/null
+"$M" add open "悬着的事" --no-render >/dev/null
+"$M" add open "过期的事" --no-render >/dev/null
+"$M" add next "下一步" --no-render >/dev/null
+[ "$(wc -l < .handover/events.jsonl)" -eq 5 ] || fail "add 条数不对"
+ok "add ×5"
+
+# 时间戳带时刻
+grep -q '"ts": "[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T' .handover/events.jsonl || fail "ts 没带时刻"
+ok "ts 带时刻"
+
+"$M" render >/dev/null
+grep -q "定盘星决策" STATE.md || fail "STATE.md 里没有 pin 决策"
+grep -q "不参与" STATE.md && fail "不该出现的内容出现了"
+ok "render"
+
+"$M" brief | grep -q "样例目标" || fail "brief 缺目标"
+ok "brief"
+
+"$M" supersede q-$(date +%Y%m%d)-02 --why "测试作废" >/dev/null
+"$M" brief | grep -q "过期的事" && fail "被作废的条目还出现在 brief"
+ok "supersede"
+
+"$M" add stage "阶段一" --area alpha --no-render >/dev/null
+"$M" render >/dev/null
+grep -q "在产：alpha" STATE.md || fail "area 没渲染"
+ok "area"
+
+"$M" doctor | grep -q "自检通过" || fail "doctor 没通过"
+ok "doctor"
+
+"$M" skill print | grep -q "^name: handover" || fail "skill print 不对"
+ok "skill print"
+
+# migrate：旧 .memo/ 迁到 .handover/
+mkdir -p legacy && cd legacy
+"$M" init >/dev/null
+mv .handover .memo
+printf '# AGENTS.md\n\n<!-- memo:begin -->\n旧内容\n<!-- memo:end -->\n' > AGENTS.md
+"$M" migrate >/dev/null
+[ -d .handover ] && [ ! -d .memo ] || fail "migrate 没搬目录"
+grep -q "handover:begin" AGENTS.md || fail "migrate 没重写标记"
+ok "migrate"
+
+echo "全部通过"

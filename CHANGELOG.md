@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.2.0 — 2026-12-19
+
+**改名：`memo` → `handover`。** 名字要说的是"交接"，不是"备忘录"。
+
+- 目录 `.memo/` → `.handover/`，标记 `<!-- handover:begin -->`，环境变量 `HANDOVER_ACTOR` / `HANDOVER_SKILL_DIRS`。
+- 新增 `handover migrate [dir]`：把旧 `.memo/` 搬过来、重写 `AGENTS.md` 标记、重渲染；有旧名残留会提示。
+- 干净切割，不保留旧目录的只读兼容（否则每处读写都要多一个回退分支）。
+
+## 0.1.0 — 2026-12-19
+
+首个公开版本。单文件 CLI，覆盖 init / add / render / brief / list / show /
+supersede / pending / confirm / drop / seed / doctor / skill。
+
+设计取舍（都来自在真实项目上的失败）：
+
+- **事件真源 + 派生视图**：`events.jsonl` append-only，`STATE.md` 每次重渲染；
+  改主意用 `--target` 打标，不删历史。
+- **七种 kind，`rejection` 是一等公民**：新会话最贵的错误是把已否掉的方案重新提。
+- **六段固定结构**：目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步。
+- **两层预算**：`STATE.md` ≤3800 字，`brief` ≤1800 字；超预算按
+  背景 → 下一步 → 已否决 → 已定 → 待定 的顺序裁，先保每段 2 条广度。
+- **整条裁剪**：不在行中间截断（半句话比没有更糟）。
+- **`--pin` 定盘星**：永不裁剪、排段首；brief 里只打结论不打 why，避免 pin 自己吃光预算。
+- **`--area` 多工程**：一个仓十几个子工程时顶层一份 handover，不逐个建。
+- **`brief --chain`**：沿父目录串起上级 handover。
+- **`doctor` 空壳检测**：`init` 过但零事件时明确报错——空壳 STATE.md 比没有更危险。
+- **`ts` 带时刻**：同日因果顺序不再依赖 id 后缀。
+- **skill 安装泛化**：`handover skill print|install --dir <skills 根>`，
+  默认装到本机已存在的 agent 技能根，不再硬编码某两个平台。
+
+已知限制见 `docs/known-issues.md`。

@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.DS_Store
+# 候选事件是本地草稿，别提交
+.handover/pending.jsonl

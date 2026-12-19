@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""handover — 项目任务状态层。
+
+真源：<project>/.handover/events.jsonl（append-only）
+派生：<project>/STATE.md（勿手改，由 handover render 生成）
+
+子命令：
+  handover init [dir]                 初始化 .handover、生成 STATE.md、给 AGENTS.md 加状态块
+  handover add <kind> <text> [opts]   追加一条事件（kind: goal stage decision rejection open next fact）
+  handover render                     重新生成 STATE.md + AGENTS.md 状态块
+  handover brief [--area X] [--chain] 打印 ≤1800 字摘要，开工读物
+  handover list [--kind k] [--all]    列出事件
+  handover show <id>                  看一条事件的完整出处
+  handover supersede <id> [--why ..]  作废一条既有事件（不删历史）
+  handover pending                    看待确认候选
+  handover confirm <id...>            候选转为正式事件
+  handover drop <id...>               丢弃候选
+  handover seed [--days N] [--limit N] 从 AGENTS.md/MEMORY.md/memory 等存量文档抽候选
+  handover skill print|install [--dir] 打印/安装 agent 契约（SKILL.md），--dir 可重复
+  handover migrate                把旧版 .memo/ 迁到 .handover/
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+
+KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
+PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
+
+VERSION = "0.2.0"
+
+LEGACY_DIR = "." + "me" + "mo"
+LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
+LEGACY_END = "<!-- " + "me" + "mo:end -->"
+
+AGENTS_BEGIN = "<!-- handover:begin -->"
+AGENTS_END = "<!-- handover:end -->"
+
+
+# ---------- 基础 ----------
+
+def die(msg: str, code: int = 1):
+    print(f"handover: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def find_project(start: Path | None = None) -> Path:
+    cur = (start or Path.cwd()).resolve()
+    for p in [cur, *cur.parents]:
+        if (p / ".handover").is_dir():
+            return p
+    return cur
+
+
+def handover_dir(root: Path) -> Path:
+    d = root / ".handover"
+    if not d.is_dir():
+        die(f"{root} 还没有 .handover，先跑 handover init")
+    return d
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    out = []
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            print(f"handover: 跳过 {path.name} 第 {i} 行（不是合法 JSON）", file=sys.stderr)
+    return out
+
+
+def write_atomic(path: Path, text: str):
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def append_jsonl(path: Path, obj: dict):
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+
+def events(root: Path) -> list[dict]:
+    return read_jsonl(handover_dir(root) / "events.jsonl")
+
+
+def pending(root: Path) -> list[dict]:
+    return read_jsonl(handover_dir(root) / "pending.jsonl")
+
+
+def today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def now() -> str:
+    """带时刻的时间戳。同一天内的因果顺序靠它，不再靠 id 的 -NN 后缀。"""
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def next_id(root: Path, kind: str) -> str:
+    used = {e.get("id") for e in events(root)} | {e.get("id") for e in pending(root)}
+    stem = f"{PREFIX[kind]}-{time.strftime('%Y%m%d')}"
+    n = 1
+    while f"{stem}-{n:02d}" in used:
+        n += 1
+    return f"{stem}-{n:02d}"
+
+
+def superseded_ids(root: Path) -> set[str]:
+    out = set()
+    for e in events(root):
+        if e.get("kind") == "supersede" and e.get("target"):
+            out.add(e["target"])
+        if e.get("supersedes"):
+            out.add(e["supersedes"])
+    return out
+
+
+def active(root: Path) -> list[dict]:
+    """按追加顺序返回仍然有效的事件（被 supersede 的剔除）。"""
+    dead = superseded_ids(root)
+    return [e for e in events(root) if e.get("kind") in KINDS and e.get("id") not in dead]
+
+
+def by_kind(root: Path, kind: str, area: str = "") -> list[dict]:
+    return [e for e in active(root) if e.get("kind") == kind and e.get("area", "") == area]
+
+
+def areas(root: Path) -> list[str]:
+    """出现过的 area，按首次出现顺序。"""
+    seen = []
+    for e in active(root):
+        a = e.get("area", "")
+        if a and a not in seen:
+            seen.append(a)
+    return seen
+
+
+# ---------- 渲染 ----------
+
+def _src(e: dict) -> str:
+    ref = e.get("ref") or {}
+    if not ref.get("file"):
+        return ""
+    loc = ref["file"] + (f":{ref['line']}" if ref.get("line") else "")
+    return f" `{loc}`"
+
+
+def _cut(s: str, n: int | None) -> str:
+    if not n or len(s) <= n:
+        return s
+    return s[: n - 1] + "…"
+
+
+def _line(e: dict, with_why: bool = True, max_text=None, max_why=None) -> str:
+    text = _cut((e.get("text") or "").strip().replace("\n", " "), max_text)
+    why = _cut((e.get("why") or "").strip().replace("\n", " "), max_why)
+    s = f"- {text}"
+    if with_why and why:
+        s += f"（{why}）"
+    return s + _src(e)
+
+
+def _area_block(root: Path, area: str, compact: bool) -> str:
+    """单个子项目的一屏概览，供多项目仓库在顶层 STATE.md 里分组展示。"""
+    def pick(kind, n):
+        return by_kind(root, kind, area)[-n:] if n else []
+
+    lines = [f"## 在产：{area}"]
+    for e in pick("goal", 1):
+        lines.append(f"- 目标：{_cut(e['text'], 70 if compact else None)}")
+    for e in pick("stage", 1):
+        lines.append(f"- 阶段：{_cut(e['text'], 90 if compact else None)}")
+    for kind, label, n in [("next", "下一步", 2), ("open", "待定", 2), ("rejection", "已否决", 1)]:
+        for e in pick(kind, n):
+            lines.append(f"- {label}：{_cut(e['text'], 80)}")
+    body = "\n".join(lines) + "\n"
+    return body
+
+
+def render_state(root: Path, limits=None, max_chars=3800, compact=False, area=None) -> str:
+    """按整条裁剪，不在行中间截断。compact 用于 handover brief。"""
+    if limits is None:
+        limits = ({"decision": 3, "rejection": 3, "open": 4, "next": 2, "fact": 0}
+                  if compact else
+                  {"decision": 8, "rejection": 6, "open": 6, "next": 4, "fact": 2})
+    mt, mw = (58, 26) if compact else (None, None)
+    goals = by_kind(root, "goal")
+    stage = by_kind(root, "stage")
+
+    if compact:
+        head = [f"# 状态（{root.name}）  {len(active(root))} 条有效 / {len(events(root))} 条历史"]
+        if goals:
+            head.append("> 目标：" + _cut(goals[0]["text"], 80))
+        if stage:
+            head.append("> 阶段：" + _cut(stage[-1]["text"], 60))
+    else:
+        head = [
+            f"# 状态（{root.name}）",
+            f"> 由 `handover render` 于 {time.strftime('%Y-%m-%d %H:%M')} 生成，勿手改。"
+            f"真源 `.handover/events.jsonl`（{len(active(root))} 条有效 / {len(events(root))} 条历史），改动用 `handover add`。",
+        ]
+        if goals:
+            head.append("> 目标：" + "；".join(g["text"] for g in goals[-2:]))
+        if stage:
+            head.append(f"> 阶段：{stage[-1]['text']}")
+
+    secs: list[list] = []  # [title, kind, [event...], with_why]
+    for title, kind in [("已定", "decision"), ("已否决（别重新提）", "rejection"),
+                        ("待定", "open"), ("下一步", "next"), ("背景", "fact")]:
+        lim = limits.get(kind, 6)
+        if not lim:
+            continue
+        items = by_kind(root, kind, "")
+        if items:
+            # pin 的事件是"定盘星"：永不被预算裁掉，且排在本段最前。
+            # 上限是为了不让 pin 自己把预算吃光（brief 4 条、STATE 6 条）。
+            pin_cap = 5 if compact else 6
+            pinned = [e for e in items if e.get("pin")][-pin_cap:]
+            rest = [e for e in items if not e.get("pin")][-lim:]
+            secs.append([title, kind, pinned + rest, kind != "fact"])
+
+    show_areas = [area] if area else areas(root)
+    area_index_only = compact and not area  # brief 默认只给索引，不展开 11 个游戏
+    if show_areas:
+        max_chars += 0 if area_index_only else 140 * len(show_areas)
+
+    def build() -> str:
+        out = "\n".join(head) + "\n"
+        if area_index_only and show_areas:
+            out += (f"> 在产（{len(show_areas)}）：" + " · ".join(show_areas)
+                    + "\n> 看单款用 `handover brief --area <名>`，全量看 STATE.md\n")
+        for title, _kind, items, why in secs:
+            if not items:
+                continue
+            lines = [_line(e, False, 70, None) if (compact and e.get("pin"))
+                     else _line(e, why, mt, mw) for e in items]
+            out += f"\n## {title}\n" + "\n".join(lines) + "\n"
+        for a in ([] if area_index_only else show_areas):
+            if any(e.get("area") == a for e in active(root)):
+                out += "\n" + _area_block(root, a, compact)
+        return out
+
+    dropped = 0
+    text = build()
+    # 超预算时按重要性从低到高丢最早的一条：背景 → 下一步 → 已否决 → 已定 → 待定（待定永远最后丢）
+    # pin 过的事件不参与裁剪
+    while len(text) > max_chars:
+        target = None
+        # 先保住「每段至少 2 条」的广度，再退到每段 1 条
+        for floor in (2, 1):
+            for kind in ("fact", "next", "rejection", "decision", "open"):
+                target = next((sec for sec in secs
+                               if sec[1] == kind and len([e for e in sec[2] if not e.get("pin")]) > floor), None)
+                if target:
+                    break
+            if target:
+                break
+        if not target:
+            break
+        idx = next((i for i, e in enumerate(target[2]) if not e.get("pin")), None)
+        if idx is None:
+            break
+        del target[2][idx]
+        dropped += 1
+        text = build()
+    if dropped:
+        text += f"\n…另有 {dropped} 条较早内容未展示，`handover list` 看全部。\n"
+    return text
+
+
+def insert_block(existing: str, block: str, begin=AGENTS_BEGIN, end=AGENTS_END) -> str:
+    """把 block 塞进标记块；没有标记就追加到末尾。"""
+    wrapped = f"{begin}\n{block.strip()}\n{end}"
+    if begin in existing and end in existing:
+        pre = existing.split(begin)[0]
+        post = existing.split(end, 1)[1]
+        return pre + wrapped + post
+    sep = "" if existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+    return existing + sep + "## 项目状态（handover 自动生成，勿手改）\n\n" + wrapped + "\n"
+
+
+def cmd_migrate(args):
+    """把旧版 .memo/ 迁到 .handover/，并重写 AGENTS.md 里的标记。"""
+    start = Path(args.dir).expanduser().resolve() if args.dir else Path.cwd().resolve()
+    root = None
+    for p in [start, *start.parents]:
+        if (p / LEGACY_DIR).is_dir():
+            root = p
+            break
+    if root is None:
+        die(f"{start} 及其上级没有 {LEGACY_DIR}/，没什么可迁移")
+    newdir = root / ".handover"
+    if newdir.exists():
+        die(f"{root} 已有 .handover/，不用迁移")
+    (root / LEGACY_DIR).rename(newdir)
+    print(f"已迁移 {root}/{LEGACY_DIR}/ → .handover/")
+    ag = root / "AGENTS.md"
+    if ag.is_file():
+        t = ag.read_text(encoding="utf-8")
+        t = (t.replace(LEGACY_BEGIN, AGENTS_BEGIN).replace(LEGACY_END, AGENTS_END)
+             .replace("（" + "me" + "mo 自动生成，勿手改）", "（handover 自动生成，勿手改）")
+             .replace("`" + "me" + "mo ", "`handover ")
+             .replace("`" + "me" + "mo`", "`handover`")
+             .replace(LEGACY_DIR + "/", ".handover/")
+             .replace("/" + LEGACY_DIR, "/.handover"))
+        write_atomic(ag, t)
+        left = [l.strip() for l in t.splitlines() if ("me" + "mo") in l]
+        if left:
+            print("注意：AGENTS.md 里还有提到旧名的行，自己决定要不要改：")
+            for l in left[:5]:
+                print("  " + l)
+    cmd_render(root)
+
+
+def cmd_render(root: Path, quiet=False) -> str:
+    text = render_state(root)
+    write_atomic(root / "STATE.md", text)
+    agents = root / "AGENTS.md"
+    if agents.is_file():
+        old = agents.read_text(encoding="utf-8")
+        new = insert_block(old, text)
+        if new != old:
+            backup = agents.with_name("AGENTS.md.bak")
+            if not backup.exists():
+                shutil.copy2(agents, backup)
+            write_atomic(agents, new)
+    if not quiet:
+        print(f"已生成 {root / 'STATE.md'}（{len(text)} 字）")
+        if agents.is_file():
+            print(f"已同步 {agents} 状态块")
+    return text
+
+
+# ---------- 子命令 ----------
+
+def cmd_init(args):
+    root = Path(args.dir).expanduser().resolve() if args.dir else Path.cwd().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    d = root / ".handover"
+    d.mkdir(exist_ok=True)
+    for name in ("events.jsonl", "pending.jsonl"):
+        p = d / name
+        if not p.exists():
+            p.touch()
+    cfg = d / "config.json"
+    if not cfg.exists():
+        write_atomic(cfg, json.dumps({"project": root.name, "created": today(), "schema": 1}, ensure_ascii=False, indent=2) + "\n")
+    agents = root / "AGENTS.md"
+    if not agents.exists():
+        write_atomic(agents, f"# AGENTS.md - {root.name}\n\n## 协作约定\n\n- 开工前先读 `STATE.md`；涉及取舍时再看 `.handover/events.jsonl` 的对应条目\n- 收工时把本轮的决策 / 否决 / 待定各写一条：`handover add decision \"…\" --why \"…\"`\n")
+        print(f"已新建 {agents}")
+    cmd_render(root)
+    print(f"初始化完成：{root}")
+
+
+def cmd_add(args):
+    root = find_project()
+    kind = args.kind
+    if kind not in KINDS:
+        die(f"kind 必须是 {', '.join(KINDS)}")
+    text = " ".join(args.text).strip()
+    if not text:
+        die("text 不能为空")
+    ref = None
+    if args.ref:
+        f, _, ln = args.ref.rpartition(":")
+        if f and ln.isdigit():
+            ref = {"file": f, "line": int(ln)}
+        else:
+            ref = {"file": args.ref}
+        if args.quote:
+            ref["quote"] = args.quote
+    ev = {
+        "id": next_id(root, kind),
+        "ts": now(),
+        "kind": kind,
+        "text": text,
+        "actor": args.actor,
+    }
+    if args.why:
+        ev["why"] = args.why
+    if ref:
+        ev["ref"] = ref
+    if getattr(args, "area", None):
+        ev["area"] = args.area.strip()
+    if getattr(args, "pin", False):
+        ev["pin"] = True  # 定盘星：渲染时永不被预算裁掉
+    if args.target:
+        ev["supersedes"] = args.target
+    append_jsonl(handover_dir(root) / "events.jsonl", ev)
+    print(f"+ {ev['id']} [{kind}] {text}")
+    if not args.no_render:
+        cmd_render(root, quiet=True)
+
+
+def cmd_brief(args):
+    root = find_project()
+    area = getattr(args, "area", None)
+    text = render_state(root, compact=True, max_chars=1800, area=area)
+    if getattr(args, "chain", False):
+        # 沿目录向上把父级 handover 也带上（子项目要继承工厂级决策时用）
+        blocks = [text]
+        for parent in root.parents:
+            if (parent / ".handover").is_dir():
+                blocks.append(f"\n\n# ↑ 上级项目 {parent.name}\n"
+                              + render_state(parent, compact=True, max_chars=1800, area=area))
+        text = "\n".join(blocks)
+    print(text)
+
+
+def cmd_list(args):
+    root = find_project()
+    items = active(root) if not args.all else events(root)
+    if args.kind:
+        items = [e for e in items if e.get("kind") == args.kind]
+    if getattr(args, "area", None):
+        items = [e for e in items if e.get("area", "") == args.area]
+    if not items:
+        print("（空）")
+        return
+    for e in items:
+        flag = "×" if e not in active(root) else " "
+        why = f"（{e['why']}）" if e.get("why") else ""
+        tag = f"@{e['area']} " if e.get("area") else ""
+        print(f"{flag} {e['id']:<16} [{e['kind']:<9}] {tag}{e['text']}{why}{_src(e)}")
+
+
+def cmd_show(args):
+    root = find_project()
+    for e in events(root) + pending(root):
+        if e.get("id") == args.id:
+            print(json.dumps(e, ensure_ascii=False, indent=2))
+            return
+    die(f"没找到 {args.id}")
+
+
+def cmd_supersede(args):
+    root = find_project()
+    ids = {e["id"] for e in events(root)}
+    if args.id not in ids:
+        die(f"没找到 {args.id}")
+    ev = {"id": next_id(root, "fact").replace("f-", "s-"), "ts": now(), "kind": "supersede",
+          "target": args.id, "text": args.why or f"作废 {args.id}", "actor": args.actor}
+    append_jsonl(handover_dir(root) / "events.jsonl", ev)
+    print(f"已作废 {args.id}")
+    cmd_render(root, quiet=True)
+
+
+def cmd_pending(args):
+    root = find_project()
+    items = pending(root)
+    if not items:
+        print("（没有待确认候选）")
+        return
+    for e in items:
+        print(f"{e['id']:<16} [{e.get('kind','?'):<9}] {e['text']}{_src(e)}")
+
+
+def cmd_confirm(args):
+    root = find_project()
+    pdir = handover_dir(root)
+    items = pending(root)
+    keep, moved = [], []
+    wanted = set(args.ids)
+    for e in items:
+        if e["id"] in wanted:
+            e.pop("candidate", None)
+            append_jsonl(pdir / "events.jsonl", e)
+            moved.append(e["id"])
+        else:
+            keep.append(e)
+    write_atomic(pdir / "pending.jsonl", "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in keep))
+    print(f"已确认 {len(moved)} 条：" + ", ".join(moved))
+    cmd_render(root, quiet=True)
+
+
+def cmd_drop(args):
+    root = find_project()
+    pdir = handover_dir(root)
+    wanted = set(args.ids)
+    items = [e for e in pending(root) if e["id"] not in wanted]
+    write_atomic(pdir / "pending.jsonl", "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in items))
+    print(f"已丢弃 {len(wanted)} 条")
+
+
+PATTERNS = [
+    ("rejection", r"(否决|放弃|排除|不采用|拒绝|砍掉|不引入|不搞|改回|推翻了?|不选|不用)"),
+    ("decision", r"(决定|定下|确定|选定|选定为|采用|改成|改用|统一为|结论是|就按)"),
+    ("open", r"(待定|待确认|还没定|悬而未决|待验证|TBD|未决)"),
+]
+
+# SOUL.md 是人格/口吻约定，不算项目状态；memory/*.md 是流水日志（见「日志不作状态源」），默认不扫
+SEED_FILES = ["AGENTS.md", "MEMORY.md", "TOOLS.md", "架构&目标.md", "README.md", "STATE.src.md"]
+
+
+def cmd_seed(args):
+    """从存量文档里抽候选，写入 pending.jsonl，等人确认。"""
+    root = find_project()
+    pdir = handover_dir(root)
+    def _norm(t: str) -> str:
+        return re.sub(r"[\s`（）()、，,。.:：]+", "", t or "")[:60]
+
+    known = {_norm(e.get("text")) for e in events(root)} | {_norm(e.get("text")) for e in pending(root)}
+
+    targets: list[Path] = []
+    for name in SEED_FILES:
+        p = root / name
+        if p.is_file():
+            targets.append(p)
+    if getattr(args, "with_daily", False):
+        mdir = root / "memory"
+        if mdir.is_dir():
+            targets.extend(sorted(mdir.glob("*.md"))[-args.days:])
+
+    added = 0
+    for path in targets:
+        rel = str(path.relative_to(root))
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        # 跳过 handover 自己生成的块，否则会把派生状态当源重新灌一遍
+        content = re.sub(r"<!-- handover:begin -->.*?<!-- handover:end -->", "", content, flags=re.S)
+        lines = content.splitlines()
+        for i, raw in enumerate(lines, 1):
+            line = raw.strip()
+            if len(line) < 8 or len(line) > 160:
+                continue
+            if line.startswith(("#", "|", ">", "```", "---")):
+                continue
+            for kind, pat in PATTERNS:
+                if not re.search(pat, line):
+                    continue
+                text = re.sub(r"^[-*+\d.、\s]+", "", line).strip(" 　")
+                if len(text) < 6 or _norm(text) in known:
+                    continue
+                known.add(_norm(text))
+                ev = {"id": next_id(root, kind), "ts": now(), "kind": kind, "text": text,
+                      "actor": "seed", "candidate": True, "ref": {"file": rel, "line": i}}
+                append_jsonl(pdir / "pending.jsonl", ev)
+                added += 1
+                break
+            if added >= args.limit:
+                break
+        if added >= args.limit:
+            break
+    print(f"抽出 {added} 条候选：handover pending 查看，handover confirm <id...> 确认")
+
+
+SKILL_BODY = """---
+name: handover
+description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户提到接续、接手、别重复解释、写状态、记决策时使用。
+---
+
+# handover — 项目任务状态层
+
+真源是 `.handover/events.jsonl`（append-only），`STATE.md` 是它派生的视图。**不要手改 STATE.md**，改动用 CLI。
+
+## 开工
+
+1. 先跑 `handover brief`（≤1800 字，已含目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步；每行末尾有出处 `文件:行号`）；要全量读项目根的 `STATE.md`（≤3800 字，未裁剪版）。
+2. 任务涉及取舍、历史原因时，再看 `.handover/events.jsonl` 里对应 `id` 的条目（含出处 `ref.file:line`）。
+3. 如果 `STATE.md` 不存在，先问用户是否 `handover init`，不要自己猜项目状态。
+
+## 收工（关键）
+
+本轮只要产生了下列任何一种，就必须写入，一条一句话：
+
+| 情况 | 命令 |
+|---|---|
+| 定了做法 | `handover add decision "…" --why "为什么"` |
+| 明确不做 / 否掉某方案 | `handover add rejection "…" --why "为什么"` |
+| 悬而未决 | `handover add open "…"` |
+| 下一步要做什么 | `handover add next "…"` |
+| 阶段变了 | `handover add stage "…"` |
+| 项目目标变了 | `handover add goal "…"` |
+
+- `--ref 相对路径:行号` 指向原话出处（优先加，这是可审计的基础）。
+- **否决项比决定项更重要**：用户说"不要 X""这条路走不通""试过了不行"，必须记 `rejection`，并写清为什么。
+- **改主意不要新加一条覆盖**：用 `handover add decision "新说法" --target <旧 id>`，旧条目会被标 superseded、不再出现在 STATE.md，但历史留在 events.jsonl。
+- **改主意先找旧条目**：新结论如果让某条 open / next 过期，用 `--target` 把它一起作废，不要留下两条互相矛盾的待定。
+- **定盘星用 `--pin`**：这条决策若被裁掉会让下一个人做错事（例如服务边界判据、明确不做的方向），加 `--pin`——渲染时永不裁剪、排在本段最前。每段 pin 控制在 3 条以内，pin 多了等于没有 pin。
+- 事件 `ts` 带时刻（`2026-12-19T15:45:48`），同一天的因果顺序看它，不要靠 id 后缀。
+- 拿不准要不要记：先 `handover add open "…"`，比漏掉强。
+
+## 多项目仓库（一个 handover 管多个子工程）
+
+目录下有一堆并列子工程时（例如 `studio/` 下 11 个小游戏），**顶层一份 `.handover`，不逐个建**：
+
+- 写某款的状态要加 `--area`：`handover add stage "P2 通过、未接美术" --area game-b`
+- 工厂级决策（选品口径、分发顺序、技术方案、制作流程）**不加** `--area`
+- 读：`handover brief`（工厂级 + 在产索引）· `handover brief --area game-b`（工厂级 + 该款）· `handover list --area game-b`
+- 子工程**已有自己的 STATUS.md 时**：handover 里只写「一句话阶段 + 指针」，明细留在那份 STATUS.md。同一件事不要两处维护。
+- 只有子工程变成**独立运营 / 独立发布节奏**时才给它单独 `handover init`（就近优先会自动用它，遮住父级），那时用 `handover brief --chain` 把顶层一起读。
+
+## 交接
+
+- 需要把状态带到别处（网页版 AI、别人）：`handover brief`，输出 ≈1100 字，直接粘。
+- 换 harness / 换天接手：先读 `STATE.md`，不要重新问一遍已经定过的事。
+
+## 首次接入 / 维护（人来做，agent 只在被要求时做）
+
+```bash
+handover init                    # 建 .handover/，写第一条 goal，生成 STATE.md，往 AGENTS.md 插状态块（首次备份 .bak）
+handover seed --limit 20         # 从 AGENTS.md / MEMORY.md 等存量文档抽候选到 pending，人工筛
+handover pending / handover confirm d-xxx / handover drop x-xxx
+handover render                  # 重算 STATE.md 并同步 AGENTS.md 状态块
+handover doctor                  # 自检：目录、状态块、条数
+```
+
+`seed` 只是冷启动的启发式，正则抽散文必然误判；**日常状态只能由 agent 干活时写**。
+
+## 边界
+
+- 不要把整段对话塞进事件，一句话一条。
+- 不要记录可从代码/文档直接读到的事实（版本号、文件名）。
+- 用户说"重说一遍"成本低于查状态时，别再查。
+"""
+
+
+def cmd_doctor(args):
+    root = find_project()
+    pdir = handover_dir(root)
+    ok = True
+    print(f"项目: {root}")
+
+    def chk(cond, msg):
+        nonlocal ok
+        print(("  ✓ " if cond else "  ✗ ") + msg)
+        ok = ok and cond
+
+    chk(pdir.is_dir(), ".handover/ 存在")
+    ev = events(root)
+    chk(bool(ev), f"events.jsonl 有 {len(ev)} 条（有效 {len(active(root))}）")
+    if not active(root):
+        ok = False
+        print("    ✗ 还没有任何有效事件，STATE.md 是空壳——读它等于没读。先建基线：")
+        print('      handover add goal "这个项目要交付什么" --why "给谁、解决什么"')
+        print('      handover add stage "现在做到哪了"')
+    st = root / "STATE.md"
+    chk(st.is_file(), "STATE.md 存在")
+    if st.is_file() and ev:
+        chk(st.stat().st_mtime >= (pdir / "events.jsonl").stat().st_mtime, "STATE.md 不比 events.jsonl 旧")
+        print(f"    STATE.md {len(st.read_text(encoding='utf-8'))} 字，brief {len(render_state(root, compact=True, max_chars=1800))} 字")
+    agents = root / "AGENTS.md"
+    if agents.is_file():
+        t = agents.read_text(encoding="utf-8")
+        chk(AGENTS_BEGIN in t and AGENTS_END in t, "AGENTS.md 有 handover 状态块")
+    else:
+        print("  - 没有 AGENTS.md（可选）")
+    pend = pending(root)
+    print(f"  - pending 候选 {len(pend)} 条" + ("（handover pending 处理）" if pend else ""))
+    kinds = {}
+    for e in active(root):
+        kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
+    print("  - 分布: " + " / ".join(f"{k} {v}" for k, v in sorted(kinds.items())))
+    print("自检通过" if ok else "有问题，见上面 ✗ 项")
+
+
+def _skill_body() -> str:
+    """优先读仓库里的 skill/SKILL.md（可独立编辑），没有再退回内嵌模板。"""
+    here = Path(__file__).resolve().parent
+    for cand in (here / "skill" / "SKILL.md", here / "SKILL.md"):
+        if cand.exists():
+            return cand.read_text(encoding="utf-8")
+    return SKILL_BODY
+
+
+def cmd_skill(args):
+    body = _skill_body()
+    if args.action == "print":
+        print(body)
+        return
+    dirs = list(getattr(args, "dir", None) or [])
+    if not dirs:
+        dirs = [d for d in os.environ.get("HANDOVER_SKILL_DIRS", "").split(":") if d.strip()]
+    if dirs:
+        targets = [Path(d).expanduser() / "handover" / "SKILL.md" for d in dirs]
+    else:
+        # 没指定就装到本机已存在的 agent 技能根；一个都没有就报错，别乱造目录
+        roots = [Path.home() / ".agents" / "skills", Path.home() / ".workbuddy" / "skills",
+                 Path.home() / ".claude" / "skills"]
+        targets = [r / "handover" / "SKILL.md" for r in roots if r.exists()]
+        if not targets:
+            die("没找到技能目录，用 `handover skill install --dir <skills 根目录>` 指定")
+    for p in targets:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(p, body)
+        print(f"已安装 {p}")
+    print("新开一个会话后生效。")
+
+
+def main():
+    try:
+        import signal
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # 管道给 head 时不要抛 BrokenPipe
+    except (ImportError, AttributeError, ValueError):
+        pass
+    ap = argparse.ArgumentParser(prog="handover", description="项目任务状态层")
+    ap.add_argument("--version", action="version", version=f"handover {VERSION}")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("init"); p.add_argument("dir", nargs="?"); p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("add")
+    p.add_argument("kind"); p.add_argument("text", nargs="+")
+    p.add_argument("--why"); p.add_argument("--ref"); p.add_argument("--quote")
+    p.add_argument("--area", help="子项目名（多项目仓库用，例如 game-a）")
+    p.add_argument("--pin", action="store_true", help="定盘星级决策：渲染时永不裁剪、排在段首")
+    p.add_argument("--target", help="被本条替代的旧事件 id")
+    p.add_argument("--actor", default=f"agent:{os.environ.get('HANDOVER_ACTOR', 'unknown')}")
+    p.add_argument("--no-render", action="store_true")
+    p.set_defaults(fn=cmd_add)
+
+    p = sub.add_parser("render"); p.set_defaults(fn=lambda a: cmd_render(find_project()))
+    p = sub.add_parser("brief")
+    p.add_argument("--area", help="只看这个子项目（同时保留工厂级状态）")
+    p.add_argument("--chain", action="store_true", help="把上级目录的 handover 也一起打印")
+    p.set_defaults(fn=cmd_brief)
+
+    p = sub.add_parser("list"); p.add_argument("--kind"); p.add_argument("--all", action="store_true")
+    p.add_argument("--area"); p.set_defaults(fn=cmd_list)
+    p = sub.add_parser("show"); p.add_argument("id"); p.set_defaults(fn=cmd_show)
+
+    p = sub.add_parser("supersede"); p.add_argument("id"); p.add_argument("--why"); p.add_argument("--actor", default="human"); p.set_defaults(fn=cmd_supersede)
+
+    p = sub.add_parser("pending"); p.set_defaults(fn=cmd_pending)
+    p = sub.add_parser("confirm"); p.add_argument("ids", nargs="+"); p.set_defaults(fn=cmd_confirm)
+    p = sub.add_parser("drop"); p.add_argument("ids", nargs="+"); p.set_defaults(fn=cmd_drop)
+
+    p = sub.add_parser("migrate"); p.add_argument("dir", nargs="?"); p.set_defaults(fn=cmd_migrate)
+
+    p = sub.add_parser("doctor"); p.set_defaults(fn=cmd_doctor)
+    p = sub.add_parser("seed"); p.add_argument("--days", type=int, default=20); p.add_argument("--limit", type=int, default=40); p.add_argument("--with-daily", action="store_true"); p.set_defaults(fn=cmd_seed)
+    p = sub.add_parser("skill")
+    p.add_argument("action", choices=["print", "install"])
+    p.add_argument("--dir", action="append", help="技能根目录，可重复（会写到 <dir>/handover/SKILL.md）")
+    p.set_defaults(fn=cmd_skill)
+
+    args = ap.parse_args()
+    if not getattr(args, "fn", None):
+        ap.print_help()
+        return
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
