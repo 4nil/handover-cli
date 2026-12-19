@@ -69,6 +69,31 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 
 `install.sh` 只是软链，也可以直接把 `handover` 拷到任意 `PATH` 目录。
 
+## 让 agent 自己装
+
+上面那段是给人看的。如果你习惯把需求直接丢给能执行命令的 agent（Claude Code / Codex / Cursor / WorkBuddy / 自研脚本），复制下面这段给它：
+
+```
+帮我把 handover 装好，并在当前项目里初始化：
+
+1. git clone <repo-url> ~/Projects/handover-cli
+2. cd ~/Projects/handover-cli && ./install.sh
+3. handover --version        # 应输出 handover 0.2.0
+4. handover skill install --dir <你所在 harness 的 skills 根目录>
+5. handover init && handover doctor
+
+装完把 doctor 的完整输出贴给我。然后按我们这轮对话写基线：
+一条 goal、一条 stage、至少一条 rejection（为什么不做某个方案）。
+```
+
+三点说明：
+
+- `<repo-url>` 和 `<skills 根目录>` 必须填成具体值，agent 猜不到你的目录约定。
+- 第 4 步是给**下一个**会话用的：装完新开会话才生效。它和当前会话无关，当前会话照第 1–3 步用就行。
+- 如果 agent 只能聊天、不能执行命令，让它把 `install.sh` 里那两行（`mkdir -p` + `ln -sf`）展开给你手动跑。
+
+装好之后，agent 读的是 [skill/SKILL.md](skill/SKILL.md)：开工先 `handover brief`，收工按 `decision / rejection / open` 各记一条。
+
 ## 命令
 
 | 命令 | 作用 |

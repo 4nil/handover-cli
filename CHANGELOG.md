@@ -7,6 +7,7 @@
 - 目录 `.memo/` → `.handover/`，标记 `<!-- handover:begin -->`，环境变量 `HANDOVER_ACTOR` / `HANDOVER_SKILL_DIRS`。
 - 新增 `handover migrate [dir]`：把旧 `.memo/` 搬过来、重写 `AGENTS.md` 标记、重渲染；有旧名残留会提示。
 - 干净切割，不保留旧目录的只读兼容（否则每处读写都要多一个回退分支）。
+- README（中/英）补一节「让 agent 自己装」：可直接粘贴给能执行命令的 harness 的安装指令块。
 
 ## 0.1.0 — 2026-12-19
 

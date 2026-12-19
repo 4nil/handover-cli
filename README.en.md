@@ -69,6 +69,32 @@ handover add rejection "no iOS in v1" --why "the call-screening API is Android-o
 
 `install.sh` only symlinks — you can also drop the `handover` file into any directory on `PATH`.
 
+## Let an agent install it
+
+The quickstart above is for humans. If you'd rather hand the job to an agent that can run commands (Claude Code, Codex, Cursor, WorkBuddy, your own script), paste this:
+
+```
+Install handover and initialize it in the current project:
+
+1. git clone <repo-url> ~/Projects/handover-cli
+2. cd ~/Projects/handover-cli && ./install.sh
+3. handover --version        # should print handover 0.2.0
+4. handover skill install --dir <this harness's skills root>
+5. handover init && handover doctor
+
+Then show me the full output of doctor. After that, write the baseline from our
+conversation: one goal, one stage, and at least one rejection (why some approach
+was ruled out).
+```
+
+Three notes:
+
+- `<repo-url>` and `<skills root>` must be concrete values — the agent cannot guess your directory conventions.
+- Step 4 is for the **next** session; skill installs take effect only in a fresh session. The current one can stop at step 3.
+- If the agent can chat but not run commands, have it print the two lines inside `install.sh` (`mkdir -p` + `ln -sf`) so you can run them yourself.
+
+Once installed, the agent follows [skill/SKILL.md](skill/SKILL.md): `handover brief` at the start, one `decision` / `rejection` / `open` at the end.
+
 ## Commands
 
 | Command | Purpose |
