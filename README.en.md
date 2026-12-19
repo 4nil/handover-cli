@@ -101,7 +101,9 @@ Once installed, the agent follows [skill/SKILL.md](skill/SKILL.md): `handover br
 |---|---|
 | `handover init [dir]` | Create `.handover/`, `STATE.md`, and the `AGENTS.md` block |
 | `handover add <kind> <text>` | Append an event; options `--why --ref file:line --area --target --pin` |
+| `handover where` | Which project am I in (lists every project if unresolved) |
 | `handover brief` | Start-of-session read, ≤1800 chars (`--area X` for a sub-project, `--chain` to include parent repos) |
+| `handover overview` | One line per project (only when the user asks for all projects) |
 | `handover render` | Rewrite `STATE.md` and the `AGENTS.md` block |
 | `handover list [--kind k] [--all] [--area X]` | List events |
 | `handover show <id>` | Full text and provenance for one event |
@@ -111,6 +113,8 @@ Once installed, the agent follows [skill/SKILL.md](skill/SKILL.md): `handover br
 | `handover migrate [dir]` | Move a legacy `.memo/` to `.handover/`, rewrite markers, re-render |
 | `handover doctor` | Self-check: directory, empty shell, staleness, distribution, missing provenance |
 | `handover skill print\|install [--dir]` | Print or install the agent contract (`SKILL.md`) |
+
+Every subcommand also accepts `-C <path>` (same as `cd` first) — handy when the working directory is not the project. `HANDOVER_ROOT` pins the project root, `HANDOVER_PROJECTS` sets where the project scan looks (default `~/Projects`).
 
 ## Event model
 

@@ -9,6 +9,12 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 
 ## 开工
 
+0. **先确认是哪个项目**（最容易错的一步）：
+   - `handover where`：解析到项目会打印项目根和 `--area` 列表；解析不到会列出本机所有已有 handover 的项目。
+   - 解析到 → 本轮**只读这一个项目**，不要顺带汇报别的项目。
+   - 解析不到 → 拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
+   - **禁止**为了回答"下一步做什么"去遍历所有项目。只有用户明说"看下所有项目 / 总览"时才 `handover overview`（每项目一行），不要把几份 brief 拼在一起。
+
 1. 先跑 `handover brief`（≤1800 字，已含目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步；每行末尾有出处 `文件:行号`）；要全量读项目根的 `STATE.md`（≤3800 字，未裁剪版）。
 2. 任务涉及取舍、历史原因时，再看 `.handover/events.jsonl` 里对应 `id` 的条目（含出处 `ref.file:line`）。
 3. 如果 `STATE.md` 不存在，先问用户是否 `handover init`，不要自己猜项目状态。
@@ -31,6 +37,7 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 - **改主意不要新加一条覆盖**：用 `handover add decision "新说法" --target <旧 id>`，旧条目会被标 superseded、不再出现在 STATE.md，但历史留在 events.jsonl。
 - **改主意先找旧条目**：新结论如果让某条 open / next 过期，用 `--target` 把它一起作废，不要留下两条互相矛盾的待定。
 - **定盘星用 `--pin`**：这条决策若被裁掉会让下一个人做错事（例如服务边界判据、明确不做的方向），加 `--pin`——渲染时永不裁剪、排在本段最前。每段 pin 控制在 3 条以内，pin 多了等于没有 pin。
+- **写到对的仓库**：`handover where` 先确认；不在项目目录里就 `-C`：`handover add decision "…" --why "…" -C ~/Projects/<name>`（`-C` 可放在命令任意位置）。
 - 事件 `ts` 带时刻（`2026-12-19T15:45:48`），同一天的因果顺序看它，不要靠 id 后缀。
 - 拿不准要不要记：先 `handover add open "…"`，比漏掉强。
 

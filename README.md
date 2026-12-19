@@ -100,7 +100,9 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 |---|---|
 | `handover init [dir]` | 建 `.handover/`、`STATE.md`，往 `AGENTS.md` 插标记块 |
 | `handover add <kind> <text>` | 追加事件，可选 `--why --ref 文件:行 --area --target --pin` |
+| `handover where` | 我现在在哪个项目（解析不到就列出本机所有项目） |
 | `handover brief` | 开工读物 ≤1800 字（`--area X` 看子项目，`--chain` 串上级仓） |
+| `handover overview` | 全部项目总览，每项目一行（只有用户要"所有项目"时才用） |
 | `handover render` | 重写 `STATE.md` + `AGENTS.md` 状态块 |
 | `handover list [--kind k] [--all] [--area X]` | 列事件 |
 | `handover show <id>` | 一条事件的完整内容与出处 |
@@ -110,6 +112,8 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 | `handover migrate [dir]` | 把旧版 `.memo/` 迁到 `.handover/`（重写标记 + 重渲染） |
 | `handover doctor` | 自检：目录、空壳、状态是否过期、分布、出处缺失 |
 | `handover skill print\|install [--dir]` | 打印/安装给 agent 的契约（SKILL.md） |
+
+任何子命令都能用 `-C <路径>` 指定项目目录（等价于先 `cd` 过去），cwd 不在项目里时特别有用；项目根也可用 `HANDOVER_ROOT` 固定，候选扫描根用 `HANDOVER_PROJECTS`（默认 `~/Projects`）。
 
 ## 事件模型
 

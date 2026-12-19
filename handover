@@ -34,7 +34,7 @@ from pathlib import Path
 KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
 PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 LEGACY_DIR = "." + "me" + "mo"
 LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
@@ -52,17 +52,43 @@ def die(msg: str, code: int = 1):
 
 
 def find_project(start: Path | None = None) -> Path:
-    cur = (start or Path.cwd()).resolve()
+    env = os.environ.get("HANDOVER_ROOT")
+    cur = (start or Path(env).expanduser() if env else start or Path.cwd()).resolve()
     for p in [cur, *cur.parents]:
         if (p / ".handover").is_dir():
             return p
     return cur
 
 
+def project_roots() -> list[Path]:
+    """本机已有的 handover 项目：扫 HANDOVER_PROJECTS（默认 ~/Projects），看一层和两层子目录。"""
+    base = Path(os.environ.get("HANDOVER_PROJECTS", str(Path.home() / "Projects"))).expanduser()
+    out: list[Path] = []
+    if not base.is_dir():
+        return out
+    for child in sorted(base.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if (child / ".handover").is_dir():
+            out.append(child)
+            continue
+        for grand in sorted(child.iterdir()):
+            if grand.is_dir() and (grand / ".handover").is_dir() and not grand.name.startswith("."):
+                out.append(grand)
+    return out
+
+
 def handover_dir(root: Path) -> Path:
     d = root / ".handover"
     if not d.is_dir():
-        die(f"{root} 还没有 .handover，先跑 handover init")
+        roots = project_roots()
+        msg = f"{root} 没有 .handover。"
+        if roots:
+            msg += ("\n本机已有 handover 的项目（用 -C <路径> 指定其中一个）：\n"
+                    + "\n".join(f"  - {r}" for r in roots))
+        else:
+            msg += "先跑 handover init，或用 -C <路径> 指定项目目录。"
+        die(msg)
     return d
 
 
@@ -421,6 +447,40 @@ def cmd_brief(args):
     print(text)
 
 
+def cmd_where(args):
+    root = find_project()
+    if (root / ".handover").is_dir():
+        print(f"项目根：{root}")
+        print(f"状态目录：{root / '.handover'}（{len(events(root))} 条事件，{len(active(root))} 条有效）")
+        areas_ = areas(root)
+        if areas_:
+            print("子项目（--area）：" + "、".join(areas_))
+        return
+    print(f"未解析：{root} 及上级目录都没有 .handover")
+    roots = project_roots()
+    if roots:
+        print("本机已有 handover 的项目：")
+        for r in roots:
+            print(f"  - {r}")
+        print(f"用 -C 指定，例如：handover brief -C {roots[0]}")
+        print("如果用户在别的项目里问，就先问清是哪一个；不要把所有项目一起答。")
+    raise SystemExit(2)
+
+
+def cmd_overview(args):
+    roots = project_roots()
+    if not roots:
+        die("没找到任何项目（扫 HANDOVER_PROJECTS，默认 ~/Projects）；这是总览命令，单项目用 brief")
+    print(f"# 总览：{len(roots)} 个项目（每项目一行；要看细节用 handover brief -C <路径>）")
+    for r in roots:
+        evs = active(r)
+        stage = [e for e in evs if e.get("kind") == "stage"]
+        nxt = [e for e in evs if e.get("kind") == "next"]
+        s1 = _cut((stage[-1]["text"] if stage else "（无阶段）").replace("\n", " "), 34)
+        s2 = _cut((nxt[-1]["text"] if nxt else "（无下一步）").replace("\n", " "), 46)
+        print(f"{r.name:<26} {s1:<34} → {s2}")
+
+
 def cmd_list(args):
     root = find_project()
     items = active(root) if not args.all else events(root)
@@ -704,6 +764,16 @@ def cmd_skill(args):
 
 
 def main():
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a in ("-C", "--project") and i + 1 < len(argv):
+            target = Path(argv[i + 1]).expanduser()
+            if not target.is_dir():
+                print(f"handover: -C {target} 不是目录", file=sys.stderr)
+                raise SystemExit(2)
+            os.chdir(target)
+            del argv[i:i + 2]
+            break
     try:
         import signal
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # 管道给 head 时不要抛 BrokenPipe
@@ -731,6 +801,9 @@ def main():
     p.add_argument("--chain", action="store_true", help="把上级目录的 handover 也一起打印")
     p.set_defaults(fn=cmd_brief)
 
+    p = sub.add_parser("where"); p.set_defaults(fn=cmd_where)
+    p = sub.add_parser("overview"); p.set_defaults(fn=cmd_overview)
+
     p = sub.add_parser("list"); p.add_argument("--kind"); p.add_argument("--all", action="store_true")
     p.add_argument("--area"); p.set_defaults(fn=cmd_list)
     p = sub.add_parser("show"); p.add_argument("id"); p.set_defaults(fn=cmd_show)
@@ -750,7 +823,7 @@ def main():
     p.add_argument("--dir", action="append", help="技能根目录，可重复（会写到 <dir>/handover/SKILL.md）")
     p.set_defaults(fn=cmd_skill)
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if not getattr(args, "fn", None):
         ap.print_help()
         return

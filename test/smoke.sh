@@ -59,4 +59,22 @@ printf '# AGENTS.md\n\n<!-- memo:begin -->\n旧内容\n<!-- memo:end -->\n' > AG
 grep -q "handover:begin" AGENTS.md || fail "migrate 没重写标记"
 ok "migrate"
 
+# where：解析当前项目
+"$M" where | grep -q "项目根" || fail "where 没解析到项目"
+ok "where"
+
+# -C：从别处指定项目
+(cd / && "$M" brief -C "$T" | grep -q "样例目标") || fail "-C 指定项目失败"
+ok "-C 指定项目"
+
+# overview：只列一行/项目，不拼全文
+export HANDOVER_PROJECTS="$T/scan"
+mkdir -p "$T/scan/p-one" "$T/scan/p-two"
+(cd "$T/scan/p-one" && "$M" init >/dev/null && "$M" add stage "一阶段" --no-render >/dev/null)
+(cd "$T/scan/p-two" && "$M" init >/dev/null && "$M" add next "二下一步" --no-render >/dev/null)
+"$M" overview | grep -q "p-one" || fail "overview 没列 p-one"
+"$M" overview | grep -q "p-two" || fail "overview 没列 p-two"
+[ "$("$M" overview | wc -l)" -le 4 ] || fail "overview 行数过多（拼了全文）"
+ok "overview"
+
 echo "全部通过"
