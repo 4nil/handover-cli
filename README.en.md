@@ -95,6 +95,39 @@ Three notes:
 
 Once installed, the agent follows [skill/SKILL.md](skill/SKILL.md): `handover brief` at the start, one `decision` / `rejection` / `open` at the end.
 
+## Supported harnesses
+
+The state lives once; harnesses differ only in where they look for it.
+
+- **Skill** (how the agent drives the CLI): installed into each `skills/` dir by `handover skill install --auto`.
+- **Anchor** (how the agent notices it at start): a one-line pointer, written only for tools that do not read `AGENTS.md`.
+
+| harness | skill dir | project anchor |
+|---|---|---|
+| Claude Code | `~/.claude/skills` | `CLAUDE.md` |
+| OpenAI Codex CLI | `~/.codex/skills` | `AGENTS.md` (native) |
+| Doubao Work / generic agents | `~/.agents/skills` | `AGENTS.md` (native) |
+| WorkBuddy | `~/.workbuddy/skills` | `AGENTS.md` (native) |
+| Gemini CLI | `~/.gemini/skills` | `GEMINI.md` |
+| Continue | `~/.continue/skills` | `.continue/rules/handover.md` |
+| OpenCode | `~/.config/opencode/skills` | `AGENTS.md` (native) |
+| Trae | `~/.trae/skills` | `.trae/rules/project_rules.md` |
+| CodeBuddy | `~/.codebuddy/skills` | `.codebuddy/rules/handover.md` |
+| GitHub Copilot | — | `.github/copilot-instructions.md` |
+| Cursor | — | `.cursor/rules/handover.mdc` |
+| Windsurf | — | `.windsurf/rules/handover.md` |
+| Cline / Roo Code | — | `.clinerules/handover.md` / `.roo/rules/handover.md` |
+| Aider | — | `CONVENTIONS.md` |
+| Zed | — | `.rules` |
+
+```bash
+handover harness                 # matrix + what is installed here
+handover skill install --auto    # install the skill everywhere it fits
+handover link --auto             # write anchors in this project (idempotent)
+```
+
+Anchors carry no state — just "state is in the `AGENTS.md` handover block, run `handover brief` first". No second copy to maintain.
+
 ## Commands
 
 | Command | Purpose |

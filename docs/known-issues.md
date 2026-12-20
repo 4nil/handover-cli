@@ -42,3 +42,5 @@
 - `handover skill install` 只写一个 `SKILL.md` 到目标目录；不同 harness 的技能格式差异
   （frontmatter 字段、目录约定）需要自己适配。
 - 没有服务端、没有账号、没有遥测，也不打算有。
+- **harness 路径的确定性**：9 个 `skills/` 目录（agents / claude / workbuddy / codex / gemini / continue / opencode / trae / codebuddy）是在本机实测确认的；Cursor、Windsurf、Cline、Roo、Aider、Zed 的项目规则文件路径按各自文档写，本机没装这些编辑器，未实测。路径错了只影响锚点写在哪，不影响状态真源。
+- **锚点会被工具覆盖**：Cursor 的 `.mdc`、Copilot 的 instructions 文件都归工具所有，用户可能整段重写。锚点带 `handover:pointer:begin/end` 标记，丢了重跑 `handover link` 即可。

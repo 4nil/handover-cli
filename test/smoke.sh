@@ -77,4 +77,16 @@ mkdir -p "$T/scan/p-one" "$T/scan/p-two"
 [ "$("$M" overview | wc -l)" -le 4 ] || fail "overview 行数过多（拼了全文）"
 ok "overview"
 
+# harness 支持表
+"$M" harness | grep -q "claude" || fail "harness 表里没有 claude"
+ok "harness"
+
+# link：写锚点且幂等
+"$M" link claude gemini cursor >/dev/null
+grep -q "handover:pointer:begin" CLAUDE.md || fail "link 没写 CLAUDE.md"
+grep -q "alwaysApply: true" .cursor/rules/handover.mdc || fail "cursor mdc 缺 frontmatter"
+"$M" link claude gemini cursor >/dev/null
+[ "$(grep -c 'handover:pointer:begin' CLAUDE.md)" -eq 1 ] || fail "link 不幂等"
+ok "link 幂等"
+
 echo "全部通过"

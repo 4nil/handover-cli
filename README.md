@@ -94,12 +94,50 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 
 装好之后，agent 读的是 [skill/SKILL.md](skill/SKILL.md)：开工先 `handover brief`，收工按 `decision / rejection / open` 各记一条。
 
+## 支持的 harness
+
+一个项目可能被多个工具打开，状态只有一份。handover 分两层接：
+
+- **技能**（让 agent 知道怎么读写状态）：装到各家 `skills/` 目录，`handover skill install --auto` 一次装到本机检测到的所有 harness。
+- **锚点**（让 agent 开工时看得见状态）：只有一句指针，写进不读 `AGENTS.md` 的那些工具；原生读 `AGENTS.md` 的不用写。
+
+| harness | 技能目录 | 项目锚点 |
+|---|---|---|
+| Claude Code | `~/.claude/skills` | `CLAUDE.md` |
+| OpenAI Codex CLI | `~/.codex/skills` | `AGENTS.md`（原生） |
+| 豆包工作 / 通用 agents | `~/.agents/skills` | `AGENTS.md`（原生） |
+| WorkBuddy | `~/.workbuddy/skills` | `AGENTS.md`（原生） |
+| Gemini CLI | `~/.gemini/skills` | `GEMINI.md` |
+| Continue | `~/.continue/skills` | `.continue/rules/handover.md` |
+| OpenCode | `~/.config/opencode/skills` | `AGENTS.md`（原生） |
+| Trae | `~/.trae/skills` | `.trae/rules/project_rules.md` |
+| CodeBuddy | `~/.codebuddy/skills` | `.codebuddy/rules/handover.md` |
+| Qwen Code / Kilo / Amp | `~/.qwen` `~/.kilo` `~/.config/amp` 下的 `skills/` | `AGENTS.md`（原生） |
+| GitHub Copilot | 无 | `.github/copilot-instructions.md` |
+| Cursor | 无 | `.cursor/rules/handover.mdc` |
+| Windsurf | 无 | `.windsurf/rules/handover.md` |
+| Cline / Roo Code | 无 | `.clinerules/handover.md` / `.roo/rules/handover.md` |
+| Aider | 无 | `CONVENTIONS.md` |
+| Zed | 无 | `.rules` |
+
+```bash
+handover harness                 # 支持表 + 本机装没装
+handover skill install --auto    # 技能装到本机所有 harness
+handover link --auto             # 在项目里写锚点（幂等，重跑只更新标记块）
+handover doctor                  # 会顺带报技能装了几处、锚点写了几个
+```
+
+锚点里没有状态正文，只有一句"状态在 AGENTS.md 的 handover 块，开工先 `handover brief`"——**不做第二份手写**，这也是它敢往 10 个文件里写的原因。
+
 ## 命令
 
 | 命令 | 作用 |
 |---|---|
 | `handover init [dir]` | 建 `.handover/`、`STATE.md`，往 `AGENTS.md` 插标记块 |
 | `handover add <kind> <text>` | 追加事件，可选 `--why --ref 文件:行 --area --target --pin` |
+| `handover harness` | 支持表：各家技能目录、项目锚点、本机是否已装 |
+| `handover link [id…] --auto` | 给 Cursor / Copilot / Gemini / Aider 等写一句锚点 |
+| `handover skill install --auto` | 技能装到本机检测到的所有 harness |
 | `handover where` | 我现在在哪个项目（解析不到就列出本机所有项目） |
 | `handover brief` | 开工读物 ≤1800 字（`--area X` 看子项目，`--chain` 串上级仓） |
 | `handover overview` | 全部项目总览，每项目一行（只有用户要"所有项目"时才用） |

@@ -34,7 +34,7 @@ from pathlib import Path
 KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
 PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 LEGACY_DIR = "." + "me" + "mo"
 LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
@@ -42,6 +42,8 @@ LEGACY_END = "<!-- " + "me" + "mo:end -->"
 
 AGENTS_BEGIN = "<!-- handover:begin -->"
 AGENTS_END = "<!-- handover:end -->"
+POINTER_BEGIN = "<!-- handover:pointer:begin -->"
+POINTER_END = "<!-- handover:pointer:end -->"
 
 
 # ---------- 基础 ----------
@@ -622,7 +624,7 @@ def cmd_seed(args):
 
 SKILL_BODY = """---
 name: handover
-description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户提到接续、接手、别重复解释、写状态、记决策时使用。
+description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户问「下一步做什么 / 接着做什么 / 继续 / 上次到哪」，或提到接续、接手、别重复解释、写状态、记决策时使用。
 ---
 
 # handover — 项目任务状态层
@@ -630,6 +632,12 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 真源是 `.handover/events.jsonl`（append-only），`STATE.md` 是它派生的视图。**不要手改 STATE.md**，改动用 CLI。
 
 ## 开工
+
+0. **先确认是哪个项目**（最容易错的一步）：
+   - `handover where`：解析到项目会打印项目根和 `--area` 列表；解析不到会列出本机所有已有 handover 的项目。
+   - 解析到 → 本轮**只读这一个项目**，不要顺带汇报别的项目。
+   - 解析不到 → 拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
+   - **禁止**为了回答"下一步做什么"去遍历所有项目。只有用户明说"看下所有项目 / 总览"时才 `handover overview`（每项目一行），不要把几份 brief 拼在一起。
 
 1. 先跑 `handover brief`（≤1800 字，已含目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步；每行末尾有出处 `文件:行号`）；要全量读项目根的 `STATE.md`（≤3800 字，未裁剪版）。
 2. 任务涉及取舍、历史原因时，再看 `.handover/events.jsonl` 里对应 `id` 的条目（含出处 `ref.file:line`）。
@@ -653,6 +661,7 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 - **改主意不要新加一条覆盖**：用 `handover add decision "新说法" --target <旧 id>`，旧条目会被标 superseded、不再出现在 STATE.md，但历史留在 events.jsonl。
 - **改主意先找旧条目**：新结论如果让某条 open / next 过期，用 `--target` 把它一起作废，不要留下两条互相矛盾的待定。
 - **定盘星用 `--pin`**：这条决策若被裁掉会让下一个人做错事（例如服务边界判据、明确不做的方向），加 `--pin`——渲染时永不裁剪、排在本段最前。每段 pin 控制在 3 条以内，pin 多了等于没有 pin。
+- **写到对的仓库**：`handover where` 先确认；不在项目目录里就 `-C`：`handover add decision "…" --why "…" -C ~/Projects/<name>`（`-C` 可放在命令任意位置）。
 - 事件 `ts` 带时刻（`2026-12-19T15:45:48`），同一天的因果顺序看它，不要靠 id 后缀。
 - 拿不准要不要记：先 `handover add open "…"`，比漏掉强。
 
@@ -682,6 +691,11 @@ handover doctor                  # 自检：目录、状态块、条数
 ```
 
 `seed` 只是冷启动的启发式，正则抽散文必然误判；**日常状态只能由 agent 干活时写**。
+
+## 换 harness
+
+同一个项目可能被多个 harness 打开，状态只有一份（`AGENTS.md` 的 handover 块）。
+新机器 / 新工具接入：`handover harness` 看支持表 → `handover skill install --auto` 装技能 → 在项目里 `handover link --auto` 写锚点（Cursor / Copilot / Gemini / Aider 等不读 AGENTS.md 的才需要锚点，只是一句指针）。
 
 ## 边界
 
@@ -727,7 +741,174 @@ def cmd_doctor(args):
     for e in active(root):
         kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
     print("  - 分布: " + " / ".join(f"{k} {v}" for k, v in sorted(kinds.items())))
+    for line in cmd_doctor_harness(root):
+        print(line)
     print("自检通过" if ok else "有问题，见上面 ✗ 项")
+
+
+# ── harness 支持表 ────────────────────────────────────────────────────────────
+# 两件事：①技能（SKILL.md）装到哪；②项目里的"锚点文件"写哪，让 agent 开工时能看到。
+# 锚点只有一句指针，真源始终是 AGENTS.md 的 handover 块 + .handover/events.jsonl，不做第二份手写。
+
+SKILL_DIRS = [
+    ("agents",    "豆包工作 / 通用 agents 约定", "~/.agents/skills"),
+    ("claude",    "Claude Code",                "~/.claude/skills"),
+    ("workbuddy", "WorkBuddy",                  "~/.workbuddy/skills"),
+    ("codex",     "OpenAI Codex CLI",           "~/.codex/skills"),
+    ("gemini",    "Gemini CLI",                 "~/.gemini/skills"),
+    ("continue",  "Continue",                   "~/.continue/skills"),
+    ("opencode",  "OpenCode",                   "~/.config/opencode/skills"),
+    ("trae",      "Trae",                       "~/.trae/skills"),
+    ("codebuddy", "CodeBuddy",                  "~/.codebuddy/skills"),
+    ("qwen",      "Qwen Code",                  "~/.qwen/skills"),
+    ("kilo",      "Kilo Code",                  "~/.kilo/skills"),
+    ("amp",       "Amp",                        "~/.config/amp/skills"),
+]
+
+# (id, 名称, 项目锚点文件, 格式)  格式：md=普通 markdown，mdc=Cursor rules，import=Claude Code @import
+POINTERS = [
+    ("claude",   "Claude Code",     "CLAUDE.md",                                   "md"),
+    ("gemini",   "Gemini CLI",      "GEMINI.md",                                   "md"),
+    ("copilot",  "GitHub Copilot",  ".github/copilot-instructions.md",             "md"),
+    ("cursor",   "Cursor",          ".cursor/rules/handover.mdc",                  "mdc"),
+    ("windsurf", "Windsurf",        ".windsurf/rules/handover.md",                 "md"),
+    ("cline",    "Cline",           ".clinerules/handover.md",                     "md"),
+    ("roo",      "Roo Code",        ".roo/rules/handover.md",                      "md"),
+    ("continue", "Continue",        ".continue/rules/handover.md",                 "md"),
+    ("trae",     "Trae",            ".trae/rules/project_rules.md",                "md"),
+    ("codebuddy","CodeBuddy",       ".codebuddy/rules/handover.md",                "md"),
+    ("aider",    "Aider",           "CONVENTIONS.md",                              "md"),
+    ("zed",      "Zed",             ".rules",                                      "md"),
+    ("amp",      "Amp",             "AGENTS.md",                                   "native"),
+    ("codex",    "OpenAI Codex CLI","AGENTS.md",                                   "native"),
+    ("agents",   "豆包工作 / 通用", "AGENTS.md",                                   "native"),
+    ("workbuddy","WorkBuddy",       "AGENTS.md",                                   "native"),
+    ("opencode", "OpenCode",        "AGENTS.md",                                   "native"),
+]
+
+POINTER_TEXT = ("项目任务状态在 AGENTS.md 的 handover 块（真源 `.handover/events.jsonl`，"
+                "`STATE.md` 是派生视图）。开工先跑 `handover brief`，只读当前项目；"
+                "收工时把本轮的决定 / 否决 / 待定各记一条。用 `handover where` 确认项目根。")
+
+_DETECT = {
+    "claude": "~/.claude",
+    "codex": "~/.codex",
+    "workbuddy": "~/.workbuddy",
+    "agents": "~/.agents",
+    "gemini": "~/.gemini",
+    "continue": "~/.continue",
+    "opencode": "~/.config/opencode",
+    "trae": "~/.trae",
+    "codebuddy": "~/.codebuddy",
+    "qwen": "~/.qwen",
+    "kilo": "~/.kilo",
+    "amp": "~/.config/amp",
+    "cursor": "~/.cursor",
+    "windsurf": "~/.codeium",
+    "aider": "/opt/homebrew/bin/aider",
+    "zed": "/Applications/Zed.app",
+    "copilot": "/Applications/Visual Studio Code.app",
+}
+
+
+def _expand(p: str) -> Path:
+    return Path(p).expanduser()
+
+
+def harness_installed(hid: str) -> bool:
+    cand = _DETECT.get(hid)
+    if not cand:
+        return False
+    p = _expand(cand)
+    if p.exists():
+        return True
+    if hid == "copilot":
+        return _expand("~/Library/Application Support/Code").exists()
+    if hid == "cline":
+        return False
+    return False
+
+
+def write_pointer(root: Path, hid: str, label: str, rel: str, fmt: str) -> str:
+    """写一句指针到该 harness 的项目入口文件；幂等（同标记块替换）。返回动作说明。"""
+    target = root / rel
+    body = POINTER_TEXT
+    if fmt == "mdc":
+        block = (f"---\ndescription: 项目任务状态（handover）\n"
+                 f"globs:\nalwaysApply: true\n---\n\n"
+                 f"{POINTER_BEGIN}\n{body}\n{POINTER_END}\n")
+    else:
+        block = f"{POINTER_BEGIN}\n{body}\n{POINTER_END}\n"
+    old = target.read_text(encoding="utf-8") if target.exists() else ""
+    if POINTER_BEGIN in old:
+        i = old.index(POINTER_BEGIN)
+        j = old.find(POINTER_END, i)
+        if j != -1:
+            new = old[:i] + block + old[j + len(POINTER_END) + 1:]
+        else:
+            new = old + "\n" + block
+        action = "更新"
+    else:
+        if old and not old.endswith("\n"):
+            old += "\n"
+        prefix = "\n" if old else ""
+        new = old + prefix + block
+        action = "写入"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(new, encoding="utf-8")
+    return f"{action} {rel}（{label}）"
+
+
+def cmd_harness(args):
+    print(f"{'harness':<12}{'技能目录':<34}{'项目锚点':<38}状态")
+    print("-" * 100)
+    for hid, label, d in SKILL_DIRS:
+        sd = _expand(d)
+        sk = "已装" if (sd / "handover" / "SKILL.md").exists() else ("空" if sd.is_dir() else "未装")
+        ptr = next((p for p in POINTERS if p[0] == hid), None)
+        anchor = ptr[2] if ptr else "AGENTS.md"
+        mark = "●" if harness_installed(hid) else "○"
+        print(f"{mark}{hid:<11}{d:<34}{anchor:<38}技能 {sk}")
+    for hid, label, rel, fmt in POINTERS:
+        if any(hid == h for h, _, _ in SKILL_DIRS):
+            continue
+        mark = "●" if harness_installed(hid) else "○"
+        print(f"{mark}{hid:<11}{'（无 skills 机制）':<30}{rel:<38}")
+    print("\n● 本机已装   ○ 未检测到（装了也能用，只是不用写锚点）")
+
+
+def cmd_link(args):
+    root = find_project()
+    handover_dir(root)  # 没 init 就先报错，别在别人的仓里乱建文件
+    want = [a for a in getattr(args, "ids", []) or []]
+    if not want or "auto" in want or getattr(args, "auto", False):
+        want = [p[0] for p in POINTERS if harness_installed(p[0])]
+        if not want:
+            die("没检测到任何 harness；用 handover link <id>… 显式指定，id 见 handover harness")
+    done, skipped = [], []
+    for hid in want:
+        row = next((p for p in POINTERS if p[0] == hid), None)
+        if not row:
+            skipped.append(f"{hid}（不在支持表里，见 handover harness）")
+            continue
+        _, label, rel, fmt = row
+        if fmt == "native":
+            skipped.append(f"{hid}（原生读 AGENTS.md，无需锚点）")
+            continue
+        done.append(write_pointer(root, hid, label, rel, fmt))
+    for d in done:
+        print("✓ " + d)
+    for k in skipped:
+        print("– " + k)
+
+
+def cmd_doctor_harness(root: Path) -> list[str]:
+    out = []
+    installed = [d for hid, _, d in SKILL_DIRS if (_expand(d) / "handover" / "SKILL.md").exists()]
+    out.append(f"  - 技能已装 {len(installed)} 处：" + ("、".join(str(_expand(d)) for d in installed) if installed else "无（handover skill install --auto）"))
+    anchors = [rel for _, _, rel, fmt in POINTERS if fmt != "native" and (root / rel).exists()]
+    out.append(f"  - 项目锚点 {len(anchors)} 个：" + ("、".join(anchors) if anchors else "无（handover link --auto）"))
+    return out
 
 
 def _skill_body() -> str:
@@ -749,13 +930,23 @@ def cmd_skill(args):
         dirs = [d for d in os.environ.get("HANDOVER_SKILL_DIRS", "").split(":") if d.strip()]
     if dirs:
         targets = [Path(d).expanduser() / "handover" / "SKILL.md" for d in dirs]
-    else:
-        # 没指定就装到本机已存在的 agent 技能根；一个都没有就报错，别乱造目录
-        roots = [Path.home() / ".agents" / "skills", Path.home() / ".workbuddy" / "skills",
-                 Path.home() / ".claude" / "skills"]
-        targets = [r / "handover" / "SKILL.md" for r in roots if r.exists()]
+    elif getattr(args, "auto", False):
+        # 只装到本机确实存在的 harness（目录不存在就建，因为可能是工具装了但没建 skills）
+        roots = []
+        for hid, _, d in SKILL_DIRS:
+            if harness_installed(hid):
+                sd = _expand(d)
+                sd.mkdir(parents=True, exist_ok=True)
+                roots.append(sd)
+        targets = [r / "handover" / "SKILL.md" for r in roots]
         if not targets:
-            die("没找到技能目录，用 `handover skill install --dir <skills 根目录>` 指定")
+            die("没检测到任何 harness；用 --dir 指定，或 handover harness 看支持表")
+    else:
+        # 默认：所有本机已存在的技能根（不新建）
+        targets = [r / "handover" / "SKILL.md" for r in
+                   (_expand(d) for _, _, d in SKILL_DIRS) if r.is_dir()]
+        if not targets:
+            die("没找到技能目录，用 `handover skill install --dir <skills 根目录>` 或 --auto")
     for p in targets:
         p.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(p, body)
@@ -818,9 +1009,16 @@ def main():
 
     p = sub.add_parser("doctor"); p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("seed"); p.add_argument("--days", type=int, default=20); p.add_argument("--limit", type=int, default=40); p.add_argument("--with-daily", action="store_true"); p.set_defaults(fn=cmd_seed)
+    p = sub.add_parser("harness"); p.set_defaults(fn=cmd_harness)
+    p = sub.add_parser("link")
+    p.add_argument("ids", nargs="*", help="harness id（省略或 auto 则按本机检测）")
+    p.add_argument("--auto", action="store_true", help="按本机检测到的 harness 写锚点")
+    p.set_defaults(fn=cmd_link)
+
     p = sub.add_parser("skill")
     p.add_argument("action", choices=["print", "install"])
     p.add_argument("--dir", action="append", help="技能根目录，可重复（会写到 <dir>/handover/SKILL.md）")
+    p.add_argument("--auto", action="store_true", help="装到本机检测到的所有 harness")
     p.set_defaults(fn=cmd_skill)
 
     args = ap.parse_args(argv)

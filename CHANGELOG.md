@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- 新命令 `handover harness`：支持表（技能目录 / 项目锚点 / 本机是否已装）。
+- 新命令 `handover link [id…] --auto`：给 Cursor、Copilot、Gemini、Aider、Windsurf、Cline、Roo、Continue、Trae、CodeBuddy 写一句锚点，幂等（标记块替换）。
+- `handover skill install --auto`：装到本机检测到的所有 harness（实测覆盖 agents / claude / workbuddy / codex / gemini / continue / opencode / trae / codebuddy 九处）。
+- 技能契约：描述里补「下一步做什么 / 接着做什么 / 继续」触发词（之前问"下一步"不触发，是漏读状态的另一半原因）。
+- `doctor` 追加两行：技能装了几处、本仓锚点写了几个。
+
 ## 0.3.0
 
 - 新命令 `handover where`：打印当前解析到的项目根、事件数与 `--area` 列表；解析不到时枚举本机已有项目并退出码 2。

@@ -1,6 +1,6 @@
 ---
 name: handover
-description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户提到接续、接手、别重复解释、写状态、记决策时使用。
+description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户问「下一步做什么 / 接着做什么 / 继续 / 上次到哪」，或提到接续、接手、别重复解释、写状态、记决策时使用。
 ---
 
 # handover — 项目任务状态层
@@ -67,6 +67,11 @@ handover doctor                  # 自检：目录、状态块、条数
 ```
 
 `seed` 只是冷启动的启发式，正则抽散文必然误判；**日常状态只能由 agent 干活时写**。
+
+## 换 harness
+
+同一个项目可能被多个 harness 打开，状态只有一份（`AGENTS.md` 的 handover 块）。
+新机器 / 新工具接入：`handover harness` 看支持表 → `handover skill install --auto` 装技能 → 在项目里 `handover link --auto` 写锚点（Cursor / Copilot / Gemini / Aider 等不读 AGENTS.md 的才需要锚点，只是一句指针）。
 
 ## 边界
 
