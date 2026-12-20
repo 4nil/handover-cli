@@ -1,11 +1,12 @@
 # 状态（handover-cli）
-> 由 `handover render` 于 2026-12-20 14:45 生成，勿手改。真源 `.handover/events.jsonl`（19 条有效 / 22 条历史），改动用 `handover add`。
+> 由 `handover render` 于 2026-12-20 19:11 生成，勿手改。真源 `.handover/events.jsonl`（21 条有效 / 25 条历史），改动用 `handover add`。
 > 目标：给 AI 编程会话一个「项目任务状态层」：一个项目一份 append-only 事件流，派生出 STATE.md；换会话、换 harness 都能接着干，且不会把已否掉的方案重提一遍
 > 阶段：0.4.2 发布线：init / add / brief / render / doctor / skill / harness / link / scan 全通，冒烟 21 项；对外 0 star，分发还没开始
 
 ## 已定
 - 真源是 append-only 事件流，STATE.md 是派生视图：改主意不删旧条目，用 --target 标 superseded（改主意要能看见历史，不能被覆盖；视图每次从事件流重渲染，才能保证"当前状态"不会与事实漂移） `README.md:32`
 - 「已否决」是一等公民：六段结构里必须有这一段，且否决项不写 why 不算记完（新会话最贵的错误不是不知道做过什么，是把已经被否掉的方案重新提一遍） `README.md:37`
+- 对外措辞去掉「编程」限定：卖点是项目状态，不是写代码（能力从来没绑定 git（.handover 只是一个目录），但 README 首句和技能描述都写着编程会话，非软件项目的人在第一句就走了） `README.md:3`
 - 注入走文件、不走平台 API：AGENTS.md 的标记块 + STATE.md，不调任何平台的记忆接口（任何 harness 都能读文件，谁也不必先支持你；多一个服务就多一个装不上的理由） `README.md:45`
 - 单文件 Python、仅标准库、无数据库无向量无云（装得上才有人用：release 里一个 handover 文件 chmod +x 就能跑，不需要先说服别人配环境）
 - 首次接入必须一条命令：init --scan 扫两层、按证据文件认项目、跳过被上级 .handover 遮住的子目录（逐个 init 是留存分水岭——装完技能跑不起来，前面所有推广都白做） `handover:426`
@@ -16,7 +17,8 @@
 - 不做对话归档、全文检索、embedding（那是另一个产品：交付的是材料不是状态，材料还得人再读一遍才能做决定） `README.md:233`
 - 不做平台记忆 API、不做 MCP server（注入走文件就够了：任何 harness 都能读，多一个常驻服务就多一个装不上的理由）
 - README 不拿 raw.githubusercontent.com 写一键安装（本机实测 github.com 与 raw 域名都连不上（curl 000 / SSL 失败），中文读者大概率同样被挡；改指 Releases 单文件，这条别再提）
-- 不做自动摘要、不做启发式抽取当日常写入（seed 只是冷启动提示，正则抽散文必然误判；日常状态只能由 agent 干活时写） `README.md:240`
+- 不做「编程工具」定位（限定成 coding agent 的记忆层，等于把自己塞进最拥挤的那条赛道；项目状态的适用面大得多）
+- 不做自动摘要、不做启发式抽取当日常写入（seed 只是冷启动提示，正则抽散文必然误判；日常状态只能由 agent 干活时写） `README.md:241`
 
 ## 待定
 - 国内分发：要不要加 Gitee 镜像（本机访问不了 github.com，release 附件也要绕）
