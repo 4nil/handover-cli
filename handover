@@ -34,7 +34,7 @@ from pathlib import Path
 KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
 PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 LEGACY_DIR = "." + "me" + "mo"
 LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
@@ -732,7 +732,7 @@ def cmd_seed(args):
 
 SKILL_BODY = """---
 name: handover
-description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户问「下一步做什么 / 接着做什么 / 继续 / 上次到哪」，或提到接续、接手、别重复解释、写状态、记决策时使用。
+description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时，凡是需要"上次做到哪、之前定过什么、为什么没走某个方案"就先读它；收工时把本轮的决定、否决、待定写入。用户问「下一步做什么 / 接着做什么 / 继续 / 上次到哪 / 这个项目到哪了」，或提到项目进展、交接、接手、别重复解释、写状态、记决策时使用。
 ---
 
 # handover — 项目任务状态层
@@ -809,6 +809,7 @@ handover doctor                  # 自检：目录、状态块、条数；状态
 
 ## 边界
 
+- 项目不必是代码仓：产品、研究、装修、找工作都适用，`.handover/` 只是一个目录，不需要 git。
 - 不要把整段对话塞进事件，一句话一条。
 - 不要记录可从代码/文档直接读到的事实（版本号、文件名）。
 - 用户说"重说一遍"成本低于查状态时，别再查。

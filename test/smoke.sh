@@ -4,7 +4,7 @@
 set -eu
 M="$(cd "$(dirname "$0")/.." && pwd)/handover"
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+trap 'cd /; rm -rf "$T"' EXIT
 cd "$T"
 
 fail() { echo "✗ $1"; exit 1; }
@@ -57,7 +57,7 @@ ok "doctor 查快照落后"
 # 未接入的 git 仓库：提示 init 当前目录，而不是只列别的项目
 # （必须放在任何 .handover 之外，否则 find_project 会向上解析到父级）
 L=$(mktemp -d)
-trap 'rm -rf "$T" "$L"' EXIT
+trap 'cd /; rm -rf "$T" "$L"' EXIT
 mkdir -p "$L/lone/.git"
 (cd "$L/lone" && "$M" where 2>&1 | grep -q "handover init") || fail "git 仓库未接入时没提示 init"
 (cd "$L/lone" && "$M" where 2>&1 | grep -q "这是个 git 仓库") || fail "git 仓库未接入时识别不出是 git 仓库"

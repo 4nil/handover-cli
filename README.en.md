@@ -230,6 +230,7 @@ handover skill print                             # just look at it
 - **No promise of "understanding you better".** Only a promise of portability: switch harnesses and keep going.
 - **No code execution, no task scheduling.** It's a state layer, not an execution layer.
 - **No replacement for `README` / `MEMORY.md` / design docs.** Those are the sources of truth; `handover` records current state, open questions and rejections.
+- **Not tied to a code repo.** Any project with a goal, a stage and real trade-offs works: a product, a research thread, a renovation, a job search. No git required, no software project required.
 
 `seed` is the only heuristic component, and it is **cold-start scaffolding**: regex extraction from prose will misjudge, so every candidate needs human confirmation.
 
