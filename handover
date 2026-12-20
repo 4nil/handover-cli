@@ -34,7 +34,7 @@ from pathlib import Path
 KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
 PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 LEGACY_DIR = "." + "me" + "mo"
 LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
@@ -369,7 +369,11 @@ def cmd_migrate(args):
     cmd_render(root)
 
 
-def cmd_render(root: Path, quiet=False) -> str:
+def cmd_render(root: Path, quiet=False, backup=True) -> str:
+    """重渲染 STATE.md 并同步 AGENTS.md 状态块。
+
+    backup=False 用于"这个 AGENTS.md 是本次刚建的"——给一份刚生成的空壳做 .bak 只会留垃圾。
+    """
     text = render_state(root)
     write_atomic(root / "STATE.md", text)
     agents = root / "AGENTS.md"
@@ -377,9 +381,10 @@ def cmd_render(root: Path, quiet=False) -> str:
         old = agents.read_text(encoding="utf-8")
         new = insert_block(old, text)
         if new != old:
-            backup = agents.with_name("AGENTS.md.bak")
-            if not backup.exists():
-                shutil.copy2(agents, backup)
+            if backup:
+                bk = agents.with_name("AGENTS.md.bak")
+                if not bk.exists():
+                    shutil.copy2(agents, bk)
             write_atomic(agents, new)
     if not quiet:
         print(f"已生成 {root / 'STATE.md'}（{len(text)} 字）")
@@ -401,11 +406,12 @@ def init_project(root: Path, quiet: bool = False) -> None:
     if not cfg.exists():
         write_atomic(cfg, json.dumps({"project": root.name, "created": today(), "schema": 1}, ensure_ascii=False, indent=2) + "\n")
     agents = root / "AGENTS.md"
-    if not agents.exists():
+    agents_existed = agents.exists()
+    if not agents_existed:
         write_atomic(agents, f"# AGENTS.md - {root.name}\n\n## 协作约定\n\n- 开工前先读 `STATE.md`；涉及取舍时再看 `.handover/events.jsonl` 的对应条目\n- 收工时把本轮的决策 / 否决 / 待定各写一条：`handover add decision \"…\" --why \"…\"`\n")
         if not quiet:
             print(f"已新建 {agents}")
-    cmd_render(root, quiet=quiet)
+    cmd_render(root, quiet=quiet, backup=agents_existed)
 
 
 # 批量接入时不当项目看的目录

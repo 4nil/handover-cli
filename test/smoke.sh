@@ -12,6 +12,7 @@ ok() { echo "✓ $1"; }
 
 "$M" init >/dev/null
 [ -f .handover/events.jsonl ] || fail "init 没建 events.jsonl"
+[ ! -f AGENTS.md.bak ] || fail "刚新建的 AGENTS.md 不该生成 .bak"
 ok "init"
 
 "$M" add goal "样例目标" --no-render >/dev/null
@@ -67,6 +68,13 @@ ok "未接入 git 仓库提示 init"
 (cd "$L/lone" && "$M" init --dry-run >/dev/null)
 [ ! -d "$L/lone/.handover" ] || fail "init --dry-run 写盘了"
 ok "init --dry-run"
+
+# 已有 AGENTS.md（用户自己的内容）：首次插块要留备份，且不能丢原文
+mkdir -p "$L/hasagents" && printf '# 我自己的约定\n\n- 别覆盖这行\n' > "$L/hasagents/AGENTS.md"
+(cd "$L/hasagents" && "$M" init >/dev/null)
+[ -f "$L/hasagents/AGENTS.md.bak" ] || fail "已有 AGENTS.md 时没留 .bak"
+grep -q "别覆盖这行" "$L/hasagents/AGENTS.md" || fail "init 把 AGENTS.md 原有内容弄丢了"
+ok "已有 AGENTS.md 备份"
 
 # init --scan：先列候选，--yes 才建，重跑要跳过已接入，跳过 node_modules
 mkdir -p adopt/alpha/.git adopt/beta adopt/gamma/sub adopt/junk/node_modules/pkg

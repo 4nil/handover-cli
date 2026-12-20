@@ -246,6 +246,8 @@ Full list in [docs/known-issues.md](docs/known-issues.md).
 
 ```
 handover             single-file CLI (Python 3.10+, stdlib only)
+STATE.md             this repo's own state (rendered by handover; don't hand-edit)
+.handover/           this repo's own event log (append-only source of truth, committed as a live example)
 skill/SKILL.md       the agent contract, installed by `handover skill install`
 docs/                design reasoning and implementation notes
 examples/demo/       a runnable demo project (fictional data)
@@ -254,7 +256,7 @@ install.sh           symlink into ~/.local/bin
 ```
 
 ```bash
-./test/smoke.sh      # 10 checks, all in mktemp, never touches your projects
+./test/smoke.sh      # 21 checks, all in mktemp, never touches your projects
 ```
 
 ## License

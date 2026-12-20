@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- `handover init` 不再给刚新建的 `AGENTS.md` 留 `.bak`：干净目录首次接入会留一个内容相同的备份文件（自用时当场踩到）。已有 `AGENTS.md` 时照旧备份。
+- 本仓自用（dogfooding）：`.handover/events.jsonl`、`STATE.md`、`AGENTS.md` 一起进仓，作为活的样例；业务仓（2610 等）仍只提交视图。
+
 ## 0.4.1
 
 - `where` / `brief` 等任何取不到项目的命令：cwd 是 git 仓库但没接入时，先提示 `handover init`（`--dry-run` 可先看），不再只列本机别的项目。之前那个顺序会让 agent 顺着候选去读错项目——在 A 里问"下一步"，答的却是 B 的状态。

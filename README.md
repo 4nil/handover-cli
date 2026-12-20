@@ -250,6 +250,8 @@ handover skill print                              # 直接看内容
 
 ```
 handover                 单文件 CLI（Python 3.10+，仅标准库）
+STATE.md             本仓自己的状态（handover 生成，勿手改）
+.handover/           本仓自己的事件流（append-only 真源，随仓提交，当一个活的样例看）
 skill/SKILL.md       给 agent 的契约，handover skill install 分发
 docs/                设计判断与实现细节
 examples/demo/       一个跑得起来的样例项目（虚构数据）
@@ -258,7 +260,7 @@ install.sh           软链到 ~/.local/bin
 ```
 
 ```bash
-./test/smoke.sh       # 10 项，全部在 mktemp 目录里跑，不碰你的项目
+./test/smoke.sh       # 21 项，全部在 mktemp 目录里跑，不碰你的项目
 ```
 
 ## License

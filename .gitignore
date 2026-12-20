@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 # 候选事件是本地草稿，别提交
 .handover/pending.jsonl
+# 首次往 AGENTS.md 插状态块前的备份，留本地
+AGENTS.md.bak
