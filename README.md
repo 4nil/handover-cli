@@ -49,7 +49,7 @@ handover brief        # 1800 字，直接粘进新会话
 
 ```bash
 # 1. 装
-git clone <this-repo> ~/Projects/handover-cli
+git clone https://github.com/4nil/handover-cli ~/Projects/handover-cli
 cd ~/Projects/handover-cli && ./install.sh          # 软链到 ~/.local/bin/handover
 
 # 2. 在一个已有项目里初始化
@@ -67,7 +67,7 @@ handover add decision "……" --why "……" --ref docs/xxx.md:12
 handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不划算"
 ```
 
-`install.sh` 只是软链，也可以直接把 `handover` 拷到任意 `PATH` 目录。
+`install.sh` 只是软链，也可以直接把 `handover` 拷到任意 `PATH` 目录。只想要一个文件：从 [Releases](https://github.com/4nil/handover-cli/releases/latest) 下 `handover`，`chmod +x` 就行了。
 
 ## 让 agent 自己装
 
@@ -76,9 +76,9 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 ```
 帮我把 handover 装好，并在当前项目里初始化：
 
-1. git clone <repo-url> ~/Projects/handover-cli
+1. git clone https://github.com/4nil/handover-cli ~/Projects/handover-cli
 2. cd ~/Projects/handover-cli && ./install.sh
-3. handover --version        # 应输出 handover 0.2.0
+3. handover --version        # 应输出 handover 0.4.0
 4. handover skill install --dir <你所在 harness 的 skills 根目录>
 5. handover init && handover doctor
 
@@ -88,7 +88,7 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 
 三点说明：
 
-- `<repo-url>` 和 `<skills 根目录>` 必须填成具体值，agent 猜不到你的目录约定。
+- `<skills 根目录>` 必须填成具体值，agent 猜不到你的目录约定（仓库地址已经写好了）。
 - 第 4 步是给**下一个**会话用的：装完新开会话才生效。它和当前会话无关，当前会话照第 1–3 步用就行。
 - 如果 agent 只能聊天、不能执行命令，让它把 `install.sh` 里那两行（`mkdir -p` + `ln -sf`）展开给你手动跑。
 

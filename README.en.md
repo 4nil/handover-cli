@@ -49,7 +49,7 @@ No platform memory API, no MCP server, no account. Just a marked block in the pr
 
 ```bash
 # 1. install
-git clone <this-repo> ~/Projects/handover-cli
+git clone https://github.com/4nil/handover-cli ~/Projects/handover-cli
 cd ~/Projects/handover-cli && ./install.sh          # symlinks to ~/.local/bin/handover
 
 # 2. initialize an existing project
@@ -67,7 +67,7 @@ handover add decision "…" --why "…" --ref docs/adr-007.md:12
 handover add rejection "no iOS in v1" --why "the call-screening API is Android-only; a rewrite isn't worth it"
 ```
 
-`install.sh` only symlinks — you can also drop the `handover` file into any directory on `PATH`.
+`install.sh` only symlinks — you can also drop the `handover` file into any directory on `PATH`. If you just want the single file, grab `handover` from [Releases](https://github.com/4nil/handover-cli/releases/latest) and `chmod +x` it.
 
 ## Let an agent install it
 
@@ -76,9 +76,9 @@ The quickstart above is for humans. If you'd rather hand the job to an agent tha
 ```
 Install handover and initialize it in the current project:
 
-1. git clone <repo-url> ~/Projects/handover-cli
+1. git clone https://github.com/4nil/handover-cli ~/Projects/handover-cli
 2. cd ~/Projects/handover-cli && ./install.sh
-3. handover --version        # should print handover 0.2.0
+3. handover --version        # should print handover 0.4.0
 4. handover skill install --dir <this harness's skills root>
 5. handover init && handover doctor
 
@@ -89,7 +89,7 @@ was ruled out).
 
 Three notes:
 
-- `<repo-url>` and `<skills root>` must be concrete values — the agent cannot guess your directory conventions.
+- `<skills root>` must be a concrete value — the agent cannot guess your directory conventions (the repo URL is already filled in).
 - Step 4 is for the **next** session; skill installs take effect only in a fresh session. The current one can stop at step 3.
 - If the agent can chat but not run commands, have it print the two lines inside `install.sh` (`mkdir -p` + `ln -sf`) so you can run them yourself.
 
