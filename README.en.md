@@ -69,6 +69,15 @@ handover add rejection "no iOS in v1" --why "the call-screening API is Android-o
 
 `install.sh` only symlinks — you can also drop the `handover` file into any directory on `PATH`. If you just want the single file, grab `handover` from [Releases](https://github.com/4nil/handover-cli/releases/latest) and `chmod +x` it.
 
+Old projects on this machine don't need one-by-one init:
+
+```bash
+handover init --scan ~/Projects           # list candidates (.git / README / package.json …, two levels deep)
+handover init --scan ~/Projects --yes     # adopt them all once you've looked
+```
+
+It skips `node_modules`, `dist` and friends, skips projects already adopted, and won't create a nested `.handover` inside a child of an adopted project — that's what `--area` is for; run `handover init <path>` explicitly if it really is independent.
+
 ## Let an agent install it
 
 The quickstart above is for humans. If you'd rather hand the job to an agent that can run commands (Claude Code, Codex, Cursor, WorkBuddy, your own script), paste this:
@@ -132,7 +141,8 @@ Anchors carry no state — just "state is in the `AGENTS.md` handover block, run
 
 | Command | Purpose |
 |---|---|
-| `handover init [dir]` | Create `.handover/`, `STATE.md`, and the `AGENTS.md` block |
+| `handover init [dir]` | Create `.handover/`, `STATE.md`, and the `AGENTS.md` block (`--dry-run` to preview) |
+| `handover init --scan <root> [--yes]` | Adopt existing projects on this machine: skips adopted ones and nested children of an adopted parent |
 | `handover add <kind> <text>` | Append an event; options `--why --ref file:line --area --target --pin` |
 | `handover where` | Which project am I in (lists every project if unresolved) |
 | `handover brief` | Start-of-session read, ≤1800 chars (`--area X` for a sub-project, `--chain` to include parent repos) |

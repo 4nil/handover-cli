@@ -69,6 +69,15 @@ handover add rejection "不做 iOS" --why "端侧 API 只有 Android，重写不
 
 `install.sh` 只是软链，也可以直接把 `handover` 拷到任意 `PATH` 目录。只想要一个文件：从 [Releases](https://github.com/4nil/handover-cli/releases/latest) 下 `handover`，`chmod +x` 就行了。
 
+机器上的老项目不用一个个手敲：
+
+```bash
+handover init --scan ~/Projects           # 先列候选（认 .git / README / package.json 等，两层深）
+handover init --scan ~/Projects --yes     # 确认后批量接入
+```
+
+跳过 `node_modules`、`dist` 这类目录；已接入的跳过；被上级 `.handover` 遮住的子目录不建——那是 `--area` 的事，要独立得显式 `handover init <路径>`。
+
 ## 让 agent 自己装
 
 上面那段是给人看的。如果你习惯把需求直接丢给能执行命令的 agent（Claude Code / Codex / Cursor / WorkBuddy / 自研脚本），复制下面这段给它：
@@ -133,7 +142,8 @@ handover doctor                  # 会顺带报技能装了几处、锚点写了
 
 | 命令 | 作用 |
 |---|---|
-| `handover init [dir]` | 建 `.handover/`、`STATE.md`，往 `AGENTS.md` 插标记块 |
+| `handover init [dir]` | 建 `.handover/`、`STATE.md`，往 `AGENTS.md` 插标记块（`--dry-run` 只看不写） |
+| `handover init --scan <root> [--yes]` | 批量接入本机还没接的项目：跳过已接入、跳过被上级遮住的子目录 |
 | `handover add <kind> <text>` | 追加事件，可选 `--why --ref 文件:行 --area --target --pin` |
 | `handover harness` | 支持表：各家技能目录、项目锚点、本机是否已装 |
 | `handover link [id…] --auto` | 给 Cursor / Copilot / Gemini / Aider 等写一句锚点 |

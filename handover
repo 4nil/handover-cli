@@ -34,7 +34,7 @@ from pathlib import Path
 KINDS = ["goal", "stage", "decision", "rejection", "open", "next", "fact"]
 PREFIX = {"goal": "g", "stage": "s", "decision": "d", "rejection": "x", "open": "q", "next": "n", "fact": "f"}
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 LEGACY_DIR = "." + "me" + "mo"
 LEGACY_BEGIN = "<!-- " + "me" + "mo:begin -->"
@@ -83,15 +83,31 @@ def project_roots() -> list[Path]:
 def handover_dir(root: Path) -> Path:
     d = root / ".handover"
     if not d.is_dir():
-        roots = project_roots()
-        msg = f"{root} 没有 .handover。"
-        if roots:
-            msg += ("\n本机已有 handover 的项目（用 -C <路径> 指定其中一个）：\n"
-                    + "\n".join(f"  - {r}" for r in roots))
-        else:
-            msg += "先跑 handover init，或用 -C <路径> 指定项目目录。"
-        die(msg)
+        die("\n".join(unresolved_lines(root)))
     return d
+
+
+def is_git_repo(p: Path) -> bool:
+    return (p / ".git").exists()
+
+
+def unresolved_lines(root: Path, lead: str = "") -> list[str]:
+    """目标目录没接入 handover 时给的话：先劝接入当前目录，再列本机已有项目。
+
+    顺序很重要：cwd 是个 git 仓库却只列出"别的项目"，agent 会顺着候选去读错项目
+    （回答"下一步做什么"时把另一个项目的状态当成这个项目的）。
+    """
+    out = [f"{lead}{root} 没有 .handover。"]
+    if is_git_repo(root):
+        out.append("这是个 git 仓库，接入当前目录：handover init（先看会生成什么：handover init --dry-run）")
+    else:
+        out.append("先跑 handover init，或用 -C <路径> 指定项目目录。")
+    roots = [r for r in project_roots() if r != root]
+    if roots:
+        out.append("本机已有 handover 的项目（用 -C <路径> 指定其中一个）：")
+        out += [f"  - {r}" for r in roots]
+    out.append("如果用户在别的项目里问，就先问清是哪一个；不要把所有项目一起答。")
+    return out
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -374,11 +390,9 @@ def cmd_render(root: Path, quiet=False) -> str:
 
 # ---------- 子命令 ----------
 
-def cmd_init(args):
-    root = Path(args.dir).expanduser().resolve() if args.dir else Path.cwd().resolve()
-    root.mkdir(parents=True, exist_ok=True)
+def init_project(root: Path, quiet: bool = False) -> None:
     d = root / ".handover"
-    d.mkdir(exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True)
     for name in ("events.jsonl", "pending.jsonl"):
         p = d / name
         if not p.exists():
@@ -389,8 +403,103 @@ def cmd_init(args):
     agents = root / "AGENTS.md"
     if not agents.exists():
         write_atomic(agents, f"# AGENTS.md - {root.name}\n\n## 协作约定\n\n- 开工前先读 `STATE.md`；涉及取舍时再看 `.handover/events.jsonl` 的对应条目\n- 收工时把本轮的决策 / 否决 / 待定各写一条：`handover add decision \"…\" --why \"…\"`\n")
-        print(f"已新建 {agents}")
-    cmd_render(root)
+        if not quiet:
+            print(f"已新建 {agents}")
+    cmd_render(root, quiet=quiet)
+
+
+# 批量接入时不当项目看的目录
+SCAN_SKIP = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "target", "dist",
+             "build", ".next", ".nuxt", ".svelte-kit", ".cache", "vendor", "__pycache__",
+             ".idea", ".vscode", ".tmp", ".workbuddy"}
+# 认项目靠这些证据文件，命中一个就算（.git 是文件也算，worktree 会长成文件）
+SCAN_MARKERS = (".git", "AGENTS.md", "README.md", "package.json", "pyproject.toml",
+                "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "composer.json")
+
+
+def scan_projects(base: Path, depth: int = 2):
+    """扫 base 下 depth 层，返回（候选 [(目录, 证据)], 已接入, 被上级遮住）。
+
+    被上级遮住 = 该目录自己没 .handover，但祖先有，find_project 会解析到祖先去；
+    这种不自动建（多项目仓库里子工程默认共用顶层一份，要独立得人显式 init）。
+    """
+    cands: list[tuple[Path, str]] = []
+    done: list[Path] = []
+    shadowed: list[Path] = []
+
+    base_has = (base / ".handover").is_dir()
+    if base_has:
+        done.append(base)
+
+    def walk(d: Path, level: int, ancestor_has: bool) -> None:
+        if d.name.startswith(".") or d.name in SCAN_SKIP or not d.is_dir():
+            return
+        if (d / ".handover").is_dir():
+            done.append(d)
+            return
+        if ancestor_has:
+            shadowed.append(d)
+            return
+        marker = next((m for m in SCAN_MARKERS if (d / m).exists()), None)
+        if marker:
+            cands.append((d, marker))
+            return  # 这一层已经是项目，子目录算它的，不再往下挖
+        if level < depth:
+            for child in sorted(d.iterdir()):
+                if child.is_dir():
+                    walk(child, level + 1, False)
+
+    for child in sorted(base.iterdir()):
+        if child.is_dir():
+            walk(child, 1, base_has)
+    return cands, done, shadowed
+
+
+def cmd_init_scan(args) -> None:
+    base_arg = (getattr(args, "scan", "") or os.environ.get("HANDOVER_PROJECTS")
+                or str(Path.home() / "Projects"))
+    base = Path(base_arg).expanduser().resolve()
+    if not base.is_dir():
+        die(f"{base} 不是目录")
+    cands, done, shadowed = scan_projects(base)
+    dry, yes = getattr(args, "dry_run", False), getattr(args, "yes", False)
+
+    head = f"扫描 {base}：候选 {len(cands)} 个，已接入 {len(done)} 个"
+    print(head + (f"，被上级遮住 {len(shadowed)} 个" if shadowed else ""))
+    for d, m in cands:
+        print(f"  + {d}  ({m})")
+    for d in shadowed[:10]:
+        print(f"  – {d}（上级已接入，解析到上级；要独立就手跑 handover init {d}）")
+    if len(shadowed) > 10:
+        print(f"  …还有 {len(shadowed) - 10} 个被遮住的没列")
+    if not cands:
+        print("没有需要接入的项目。")
+        return
+    if dry:
+        print("预览模式，什么都没写。去掉 --dry-run 加 --yes 才会建。")
+        return
+    if not yes:
+        print(f"看完没问题就执行：handover init --scan {base} --yes")
+        return
+    for d, _ in cands:
+        init_project(d, quiet=True)
+        print(f"✓ 已接入 {d}")
+    print(f"完成：新接入 {len(cands)} 个项目（新开会话后 agent 就能读到状态）")
+
+
+def cmd_init(args):
+    if getattr(args, "scan", None) is not None:
+        return cmd_init_scan(args)
+    root = Path(args.dir).expanduser().resolve() if args.dir else Path.cwd().resolve()
+    if getattr(args, "dry_run", False):
+        d = root / ".handover"
+        print(f"将新建 {d}/（events.jsonl、pending.jsonl、config.json）")
+        print(f"将生成 {root / 'STATE.md'}")
+        agents = root / "AGENTS.md"
+        print(f"将{'更新' if agents.exists() else '新建'} {agents}（handover 状态块）")
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    init_project(root)
     print(f"初始化完成：{root}")
 
 
@@ -458,14 +567,7 @@ def cmd_where(args):
         if areas_:
             print("子项目（--area）：" + "、".join(areas_))
         return
-    print(f"未解析：{root} 及上级目录都没有 .handover")
-    roots = project_roots()
-    if roots:
-        print("本机已有 handover 的项目：")
-        for r in roots:
-            print(f"  - {r}")
-        print(f"用 -C 指定，例如：handover brief -C {roots[0]}")
-        print("如果用户在别的项目里问，就先问清是哪一个；不要把所有项目一起答。")
+    print("\n".join(unresolved_lines(root, lead="未解析：")))
     raise SystemExit(2)
 
 
@@ -636,7 +738,7 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 0. **先确认是哪个项目**（最容易错的一步）：
    - `handover where`：解析到项目会打印项目根和 `--area` 列表；解析不到会列出本机所有已有 handover 的项目。
    - 解析到 → 本轮**只读这一个项目**，不要顺带汇报别的项目。
-   - 解析不到 → 拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
+   - 解析不到 → 先看它给出的那句话：写着"这是个 git 仓库"就是当前目录还没接入，请用户跑 `handover init`（想先看会生成什么就 `--dry-run`），**不要**顺手拿候选列表里别的项目来答；不是 git 仓库时，才拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
    - **禁止**为了回答"下一步做什么"去遍历所有项目。只有用户明说"看下所有项目 / 总览"时才 `handover overview`（每项目一行），不要把几份 brief 拼在一起。
 
 1. 先跑 `handover brief`（≤1800 字，已含目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步；每行末尾有出处 `文件:行号`）；要全量读项目根的 `STATE.md`（≤3800 字，未裁剪版）。
@@ -684,10 +786,12 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 
 ```bash
 handover init                    # 建 .handover/，写第一条 goal，生成 STATE.md，往 AGENTS.md 插状态块（首次备份 .bak）
+handover init --scan ~/Projects          # 列出本机还没接入的项目（git 仓 / README / package.json 等认，两层深）
+handover init --scan ~/Projects --yes    # 确认后批量接入；已接入的跳过，子目录被上级遮住的不建（那是 --area 的事）
 handover seed --limit 20         # 从 AGENTS.md / MEMORY.md 等存量文档抽候选到 pending，人工筛
 handover pending / handover confirm d-xxx / handover drop x-xxx
 handover render                  # 重算 STATE.md 并同步 AGENTS.md 状态块
-handover doctor                  # 自检：目录、状态块、条数
+handover doctor                  # 自检：目录、状态块、条数；状态块落后于 events 会 ✗（修法是 render）
 ```
 
 `seed` 只是冷启动的启发式，正则抽散文必然误判；**日常状态只能由 agent 干活时写**。
@@ -732,7 +836,18 @@ def cmd_doctor(args):
     agents = root / "AGENTS.md"
     if agents.is_file():
         t = agents.read_text(encoding="utf-8")
-        chk(AGENTS_BEGIN in t and AGENTS_END in t, "AGENTS.md 有 handover 状态块")
+        has_block = AGENTS_BEGIN in t and AGENTS_END in t
+        chk(has_block, "AGENTS.md 有 handover 状态块")
+        if has_block:
+            # 块是 render 时的快照：只读 AGENTS.md 的 harness（Codex / WorkBuddy / 豆包工作）
+            # 不会自己跑 brief，块落后就等于给他们发了旧状态
+            block = t.split(AGENTS_BEGIN, 1)[1].split(AGENTS_END, 1)[0].strip()
+            fresh = render_state(root).strip()
+            if block == fresh:
+                chk(True, "AGENTS.md 状态块与 events 一致")
+            else:
+                chk(False, "AGENTS.md 状态块落后于 events（只读 AGENTS.md 的 harness 会读到旧状态）")
+                print("      块是 render 时的快照。修：handover render")
     else:
         print("  - 没有 AGENTS.md（可选）")
     pend = pending(root)
@@ -923,7 +1038,7 @@ def _skill_body() -> str:
 def cmd_skill(args):
     body = _skill_body()
     if args.action == "print":
-        print(body)
+        sys.stdout.write(body if body.endswith("\n") else body + "\n")
         return
     dirs = list(getattr(args, "dir", None) or [])
     if not dirs:
@@ -974,7 +1089,13 @@ def main():
     ap.add_argument("--version", action="version", version=f"handover {VERSION}")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("init"); p.add_argument("dir", nargs="?"); p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("init")
+    p.add_argument("dir", nargs="?")
+    p.add_argument("--scan", nargs="?", const="", default=None,
+                   help="扫目录下还没接入的项目（省略路径则用 HANDOVER_PROJECTS，默认 ~/Projects）")
+    p.add_argument("--yes", "-y", action="store_true", help="配合 --scan：真的建，不只是列出来")
+    p.add_argument("--dry-run", action="store_true", help="只打印会创建什么，不写盘")
+    p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("add")
     p.add_argument("kind"); p.add_argument("text", nargs="+")

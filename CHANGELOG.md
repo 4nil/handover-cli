@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- `where` / `brief` 等任何取不到项目的命令：cwd 是 git 仓库但没接入时，先提示 `handover init`（`--dry-run` 可先看），不再只列本机别的项目。之前那个顺序会让 agent 顺着候选去读错项目——在 A 里问"下一步"，答的却是 B 的状态。
+- `doctor` 新增一条：AGENTS.md 状态块与 events 的渲染结果逐字比对，落后就 ✗。块是 render 时的快照，只读 AGENTS.md 的 harness（Codex / WorkBuddy / 豆包工作）不会自己跑 brief，块落后等于给他们发旧状态；修法是 `handover render`。
+- 新参数 `handover init --scan [root] [--yes]`：扫两层，按 `.git` / `README.md` / `package.json` / `pyproject.toml` 等认项目，批量接入。跳过已接入、跳过 `node_modules`/`dist` 一类目录、跳过被上级 `.handover` 遮住的子目录（那是 `--area` 的事）。
+- 新参数 `handover init --dry-run`：只打印会创建什么，不写盘。
+- `skill print` 不再多打一个空行，输出与 `skill/SKILL.md` 逐字节一致；内嵌 `SKILL_BODY` 同步（此前落后一版，单独下载 `handover` 单文件的用户会装到旧契约）。
+
 ## 0.4.0
 
 - 新命令 `handover harness`：支持表（技能目录 / 项目锚点 / 本机是否已装）。

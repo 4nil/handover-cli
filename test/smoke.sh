@@ -46,6 +46,49 @@ ok "area"
 "$M" doctor | grep -q "自检通过" || fail "doctor 没通过"
 ok "doctor"
 
+# doctor：AGENTS.md 块是 render 时的快照，落后必须报出来（只读 AGENTS.md 的 harness 会读旧状态）
+"$M" add next "又加一条不 render" --no-render >/dev/null
+"$M" doctor | grep -q "落后于 events" || fail "doctor 没报 AGENTS.md 块落后"
+"$M" render >/dev/null
+"$M" doctor | grep -q "自检通过" || fail "render 后 doctor 仍未通过"
+ok "doctor 查快照落后"
+
+# 未接入的 git 仓库：提示 init 当前目录，而不是只列别的项目
+# （必须放在任何 .handover 之外，否则 find_project 会向上解析到父级）
+L=$(mktemp -d)
+trap 'rm -rf "$T" "$L"' EXIT
+mkdir -p "$L/lone/.git"
+(cd "$L/lone" && "$M" where 2>&1 | grep -q "handover init") || fail "git 仓库未接入时没提示 init"
+(cd "$L/lone" && "$M" where 2>&1 | grep -q "这是个 git 仓库") || fail "git 仓库未接入时识别不出是 git 仓库"
+[ ! -d "$L/lone/.handover" ] || fail "只提示不该真的建"
+ok "未接入 git 仓库提示 init"
+
+# init --dry-run：不写盘
+(cd "$L/lone" && "$M" init --dry-run >/dev/null)
+[ ! -d "$L/lone/.handover" ] || fail "init --dry-run 写盘了"
+ok "init --dry-run"
+
+# init --scan：先列候选，--yes 才建，重跑要跳过已接入，跳过 node_modules
+mkdir -p adopt/alpha/.git adopt/beta adopt/gamma/sub adopt/junk/node_modules/pkg
+touch adopt/beta/README.md adopt/gamma/sub/README.md adopt/junk/node_modules/pkg/README.md
+"$M" init --scan adopt | grep -q "alpha" || fail "scan 没列出 alpha"
+[ ! -d adopt/alpha/.handover ] || fail "scan 没 --yes 就建了目录"
+"$M" init --scan adopt --yes --dry-run >/dev/null
+[ ! -d adopt/alpha/.handover ] || fail "--dry-run 配 --yes 也写盘了"
+"$M" init --scan adopt --yes >/dev/null
+[ -d adopt/alpha/.handover ] || fail "scan --yes 没接入 alpha"
+[ -d adopt/gamma/sub/.handover ] || fail "scan 没认到第二层的项目"
+[ ! -d adopt/junk/node_modules/.handover ] || fail "scan 进了 node_modules"
+"$M" init --scan adopt | grep -q "候选 0 个" || fail "scan 重跑没跳过已接入"
+ok "init --scan"
+
+# init --scan：base 自己已接入时，子目录不自动建（该用 --area，要独立得显式 init）
+mkdir -p covered/kid && touch covered/kid/README.md
+"$M" init covered >/dev/null
+"$M" init --scan covered | grep -q "被上级遮住" || fail "scan 没报被上级遮住"
+[ ! -d covered/kid/.handover ] || fail "被上级遮住的子目录不该建"
+ok "init --scan 遮挡"
+
 "$M" skill print | grep -q "^name: handover" || fail "skill print 不对"
 ok "skill print"
 

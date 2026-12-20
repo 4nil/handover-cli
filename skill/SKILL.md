@@ -12,7 +12,7 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 0. **先确认是哪个项目**（最容易错的一步）：
    - `handover where`：解析到项目会打印项目根和 `--area` 列表；解析不到会列出本机所有已有 handover 的项目。
    - 解析到 → 本轮**只读这一个项目**，不要顺带汇报别的项目。
-   - 解析不到 → 拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
+   - 解析不到 → 先看它给出的那句话：写着"这是个 git 仓库"就是当前目录还没接入，请用户跑 `handover init`（想先看会生成什么就 `--dry-run`），**不要**顺手拿候选列表里别的项目来答；不是 git 仓库时，才拿候选列表问用户「哪一个」，或用户已说明时用 `-C` 指定：`handover brief -C ~/Projects/<name>`。
    - **禁止**为了回答"下一步做什么"去遍历所有项目。只有用户明说"看下所有项目 / 总览"时才 `handover overview`（每项目一行），不要把几份 brief 拼在一起。
 
 1. 先跑 `handover brief`（≤1800 字，已含目标 / 阶段 / 已定 / 已否决 / 待定 / 下一步；每行末尾有出处 `文件:行号`）；要全量读项目根的 `STATE.md`（≤3800 字，未裁剪版）。
@@ -60,10 +60,12 @@ description: 项目任务状态层。当前项目有 .handover/ 或 STATE.md 时
 
 ```bash
 handover init                    # 建 .handover/，写第一条 goal，生成 STATE.md，往 AGENTS.md 插状态块（首次备份 .bak）
+handover init --scan ~/Projects          # 列出本机还没接入的项目（git 仓 / README / package.json 等认，两层深）
+handover init --scan ~/Projects --yes    # 确认后批量接入；已接入的跳过，子目录被上级遮住的不建（那是 --area 的事）
 handover seed --limit 20         # 从 AGENTS.md / MEMORY.md 等存量文档抽候选到 pending，人工筛
 handover pending / handover confirm d-xxx / handover drop x-xxx
 handover render                  # 重算 STATE.md 并同步 AGENTS.md 状态块
-handover doctor                  # 自检：目录、状态块、条数
+handover doctor                  # 自检：目录、状态块、条数；状态块落后于 events 会 ✗（修法是 render）
 ```
 
 `seed` 只是冷启动的启发式，正则抽散文必然误判；**日常状态只能由 agent 干活时写**。
